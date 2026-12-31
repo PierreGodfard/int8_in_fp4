@@ -1,0 +1,20 @@
+{
+  "text": "b8ffc7f07bbb4a29d36581c1b0d1729f671314e6326c242587b1a03d33a5ab83",
+  "tokens": "786626bf8a94e5b66c59964377777a7fa5f8c25138b331d53d7bfb484a376afd",
+  "calibration": "7b3ad59f29a6de19a829e130f04c876c4c817f12a27d482231e8b9f7a44d2d45",
+  "s_manifest": "697ce7b2ff90b86246bff90e98e237023ac08103e2e746e809c3ee5802f09900",
+  "sp_manifest": "2d54cffb707d13960b41391b4e720f222d525ec98be8236839765f03ae0f8145",
+  "kernel": "SP",
+  "seed": 2391209,
+  "bos": "36555be782baa17eba7ac9908171d6c83dd2d879bd18396afa6b996ca07a1f21",
+  "sources": {
+    "config.json": "29e4c210b0d6ac178b16b2a255a568bdb23b581e50ca1ef6a6d071dd85704e6e",
+    "model-00001-of-00004.safetensors": "2b1879f356aed350030bb40eb45ad362c89d9891096f79a3ab323d3ba5607668",
+    "model-00002-of-00004.safetensors": "09d433f650646834a83c580877bd60c6d1f88f7755305c12576b5c7058f9af15",
+    "model-00003-of-00004.safetensors": "fc1cdddd6bfa91128d6e94ee73d0ce62bfcdb7af29e978ddcab30c66ae9ea7fa",
+    "model-00004-of-00004.safetensors": "92ecfe1a2414458b4821ac8c13cf8cb70aed66b5eea8dc5ad9eeb4ff309d6d7b",
+    "model.safetensors.index.json": "146776fce3f6db1103aa6f249e65ee5544c5923ce6f971b092eee79aa6e5d37b"
+  },
+  "model_revision": "d10aef7999a2b5ba950ab3974312feeedbfe0b77",
+  "tokenizer_sha256": "79e3e522635f3171300913bb421464a87de6222182a0570b9b2ccba2a964b2b4"
+}

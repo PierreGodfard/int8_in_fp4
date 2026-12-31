@@ -1,0 +1,27 @@
+# Active arithmetic and measurement contract
+
+The [paper](paper/report.pdf) gives the recurrence and the emulation argument. This note locates the corresponding code and explains why an older document is still present in the source snapshots.
+
+## Inputs and arithmetic
+
+The service consumes token IDs, a frozen integer checkpoint, a selection mode and, for sampling, a seed per sequence. The same model function runs in prefill and decode. Sequence position, including the special first slot, is part of that function.
+
+1. [The model](src/pilot-537/format_s/model.py) verifies the frozen manifest and loaded tensor hashes. Embeddings and residuals use signed 16-bit words. Normalization uses an integer square root, a truncated reciprocal and a power-of-two shift. For a positive shift `k`, rounding means `(x + 2**(k-1)) >> k` with arithmetic right shift, including on negative inputs.
+2. Each output channel gets one exact dot, a stored integer gain and the prescribed rounding at the projection boundary. [Digit encoding](src/fp4/kernel/digits504.py) defines six signed E2M1 planes. [The packer and recombination](src/fp4/kernel/fast508.cu) use either all six diagonal products or a three-by-three grid. Wide activations are split into three base-128 terms before projection and recombined in INT64.
+3. The packed cache stores ordinary K6 and V4 codes, with separate wide K and V at absolute position zero. Only valid causal positions participate in maxima, masses and denominators. [Long prefill](src/pilot-537/kernel/attn525.py) computes scores and integer mass-weighted values. [Long decode](src/pilot-537/format_s/decode_501.cu) uses packed integer instructions. A key is never multiplied directly by a value.
+4. The gated MLP applies the frozen SiLU table and piecewise tails, multiplies by the up projection, applies signed block Hadamard transforms and rounds the down input. Both residual joins saturate. After the last layer the normalized state is projected to signed 32-bit logit words.
+5. Greedy chooses the lowest ID achieving the maximum. The active sampler is **Law A**. [The Python reference](src/fp4/law_a.py), [the CUDA selector](src/fp4/selector.cu) and [the little-endian mass table](src/fp4/mass-a.u32le) define it. It uses integer mass intervals in token-ID order with a 64-bit SHAKE256 draw bound to the seed and next position. The authoritative table has SHA-256 `25852ac7cc83ba57701d1bc7d46c9197d14aa4af240a34d7313819c023908a28`.
+
+## What is pinned
+
+The snapshots include the historical `SERVING-SPEC.md` because [the engine](src/fp4/engine.py) incorporates its digest into the receipt. Its older Gumbel selection text, W1-only service description and references to external enrollment files describe the earlier freeze. The three links into `enrolment/` refer to the historical layout. In this release see [rendering](quantization/render.py), [scale fitting](quantization/fit.py) and [coefficient reduction](quantization/prime.py). Use the sampler and workload adapters above for this release. Editing that file changes receipts. The receipt binds the spec digest, model-manifest digest, prompt and reply. It does not attest to a particular binary, seed or GPU instruction sequence. The file manifests and recorded checks have separate roles.
+
+The `fp4` and `previous` HTTP builds use the same byte projections, enrolled tensors and selection table. Their differences are in the long prefill and decode implementations. The previous directory stores only the changes necessary to materialize the complete previous tree. `python3 -IB scripts/prepare.py --check` verifies every file against the respective manifests.
+
+The selected implementation reuses this arithmetic. In [the FP4 build used throughout Table 4](src/pilot-537/format_s/fusion535.py), eligible projections feed both partials to [the consuming operation](src/pilot-537/format_s/fusion535.cu). It converts them to integers separately before reconstruction. [Prefill attention](src/pilot-537/kernel/attn525.cu) keeps the final row maximum, including the wide first score, ahead of the integer lookup. [Decode](src/pilot-537/format_s/decode_501.cu) reverses the exact power-of-two shifts before rounding. [Submission](src/pilot-537/stream302.py) assumes the vocabulary remains fixed during validation.
+
+## Acceptance
+
+The [serving campaign](bench/matched/http/campaign.py) compares every greedy and sampled batch, including warm-ups. FP4 and native must agree on request, seed and receipt digests, semantic clipping totals and fixed token counts, with zero unresolved audit failures. The driver rejects preemptions and unexpected cache hits. It checks the screen against the [archived native references](bench/matched/http/reference541.json) and confirmation against fresh native measurements. The [standalone prefill audit](bench/matched/cold/check.py) compares final normalized states and all initialized KV bytes via hashes, plus clipping counts. The [diagnostic traces](bench/matched/profile/) use separate fixtures.
+
+The [CPU tests](tests/arithmetic.py) prove the finite digit identities by enumeration and bound all partial sums. The GPU layer still requires exact scaled products and preservation of the integer lattice throughout reduction. The released code does not certify the internals of cuBLASLt or prove that every dynamic tensor instruction is free of INT8, FP16 or BF16. Model-equivalent outputs, observed traces and the mathematical proof have different scopes.

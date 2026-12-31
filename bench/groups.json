@@ -1,0 +1,479 @@
+[
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "16384",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "P2",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "5000",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "P3",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ],
+      [
+        "W4",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "16150",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "P4",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "15873",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "C15872",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "513",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "C512",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "1280",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "P1",
+        "--label",
+        "stock",
+        "--levels",
+        "8",
+        "1",
+        "32"
+      ],
+      [
+        "W2",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "1024",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "W1",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "5500",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "W3",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "16256",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "W6",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "2000",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "W5",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  },
+  {
+    "model": "42d9515ebd69eea3a87351d079c671c3c5ff0a31",
+    "flags": [
+      "--served-model-name",
+      "m",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8302",
+      "--performance-mode",
+      "throughput",
+      "--no-enable-prefix-caching",
+      "--gpu-memory-utilization",
+      "0.95",
+      "--max-num-seqs",
+      "1024",
+      "--max-num-batched-tokens",
+      "32768",
+      "--kv-cache-dtype",
+      "fp8_e4m3",
+      "--quantization",
+      "modelopt",
+      "--attention-backend",
+      "FLASHINFER",
+      "--attention-config",
+      "{\"disable_flashinfer_q_quantization\": true}",
+      "--max-model-len",
+      "8500",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"max_cudagraph_capture_size\": 1024}"
+    ],
+    "clients": [
+      [
+        "W7",
+        "--label",
+        "stock",
+        "--levels",
+        "8"
+      ]
+    ]
+  }
+]

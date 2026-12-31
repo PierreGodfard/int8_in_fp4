@@ -1,0 +1,26 @@
+{
+  "earlier": {
+    "early_K5V4": {
+      "key_bits": 5,
+      "value_bits": 4,
+      "correct_all": 9503,
+      "all_questions": 14042,
+      "kl_nats_per_complete_question": 0.022511337377766227,
+      "complete": 14027,
+      "kl_minus_fp8_upper95": 0.00017585928111707677
+    },
+    "early_K6V4": {
+      "key_bits": 6,
+      "value_bits": 4,
+      "correct_all": 9522,
+      "all_questions": 14042,
+      "kl_nats_per_complete_question": 0.015201697953823232,
+      "complete": 14027,
+      "kl_minus_fp8_upper95": -0.007292641527530611
+    }
+  },
+  "correct_only_k5": 393,
+  "correct_only_k6": 412,
+  "mcnemar_two_sided": 0.5258346343801041,
+  "source_audit_sha256": "e0679ce9e328b6041f6d88f65493a7bf117bfaace7f849b9b11526563043d3d2"
+}

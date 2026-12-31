@@ -1,0 +1,91 @@
+{
+  "attention": "fp4-eightt-525",
+  "changes_from_v2": {
+    "engine.py": {
+      "current": "82058d1010cdc52edeef59c45e4c0e8425d8a043be237e6794f909c7f3ae19f2",
+      "original": "73f54a5138cac7b90f8df0db088f621d290f9a63f7075818776ae12e28e266b5",
+      "reason": "remove H100 native branch and require Blackwell"
+    },
+    "format_s/attnS.cu": {
+      "current": "5fb2e5c753e1bbe2f0a149e35425e51de6c5aceb86b907c131d5d0ed256aa1e0",
+      "original": "ced03927564b16d75d7a5cbad270f03d3c7ba56f1caf3a8e1bc0bf3e87c03023",
+      "reason": "replace attention fragment or use specialized operand"
+    },
+    "format_s/decode_next.cu": {
+      "current": "378cf26041408827145dd2e1b9e4590d68fe8116b960cb00e8572fe4b011bb99",
+      "original": "44a94a1beb3156f0eb3261cc100e38b2bc65d44666a4e584e94766b332f0a7ca",
+      "reason": "replace attention fragment or use specialized operand"
+    },
+    "format_s/model.py": {
+      "current": "6e9dba36291540d24adacae3bbbf45e037f805eeb5dce35d3c3295f0711a8d81",
+      "original": "945c724bdb8f2da83f66c8e955f51b779e1a1d83e59ec03860084c26834d567a",
+      "reason": "replace matrix dispatcher and bind selected attention"
+    },
+    "kernel/head201.py": {
+      "current": null,
+      "original": "843321aa0f1c533dd0da588335ba0faf4f66f64b8c844b1a78530281d6ad37fb",
+      "reason": "omit native projection module"
+    },
+    "kernel/select201.py": {
+      "current": "aebad18ac99d4170e301402553b84adf6e4ca0659ad4c9cc9afca800d7d8d6ba",
+      "original": "e43c77c36ac9c3ec5512178a79a7388c9b8c19c82406fa07f5d3f926f6ebe452",
+      "reason": "preserve original _winner only"
+    },
+    "stream302.py": {
+      "current": "4eca75a6e9394a95e90b887de590f7ade74a15434c094d803d92749aa4bd4830",
+      "original": "cee1760e7325df37adc896ec04778db7fd9013c71fe63c9f91ca6b6801a5a44b",
+      "reason": "pass host prefix bounds to tiled attention"
+    }
+  },
+  "device_audit": "UNVERIFIED",
+  "expected_half_attention": false,
+  "fallback": "SIMT-DP4A",
+  "files": {
+    "SERVING-SPEC.md": "f0ff87de2faad798a1f970e4514fc46e8a0c644d3c2cea52489fdd7661d81784",
+    "cached501.py": "46ed0954240c0feb8ee13668090506acb360c5f291dc26419c7f87f051484b61",
+    "config.json": "1c515ab4db96b778a181157e5a505cd6bfb9e203523e34ce96a3cc6aa4744c62",
+    "engine.py": "82058d1010cdc52edeef59c45e4c0e8425d8a043be237e6794f909c7f3ae19f2",
+    "env.sh": "31e3137c8469e0e25464a9e7445be7b4d7421f96d653f4997a1e08640bb9787f",
+    "format_s/attnS.cu": "5fb2e5c753e1bbe2f0a149e35425e51de6c5aceb86b907c131d5d0ed256aa1e0",
+    "format_s/audit.cuh": "b01b4fca7c4ff939856de46e4fd1ce7976ecdb6d625fd4bc23434a77b191ca45",
+    "format_s/decode_501.cu": "71580e9d1ae7cf7b7bd3d8c5e2c46ab9370a068d3c54850a2372ed9bcd766e16",
+    "format_s/decode_next.cu": "378cf26041408827145dd2e1b9e4590d68fe8116b960cb00e8572fe4b011bb99",
+    "format_s/gate_mulhi.cu": "aeafcd2a300d7624e75fcaa0c25635664955a01d3a141b330ac37b74d4fde22f",
+    "format_s/kernels.py": "29732cf35dd889df52d994662d1e8a3eeefbe8ebe102b439fc7955352e300560",
+    "format_s/model.py": "6e9dba36291540d24adacae3bbbf45e037f805eeb5dce35d3c3295f0711a8d81",
+    "format_s/norm_high.cu": "3a72abebc086242f18ecc514d68ed33635db4ff0f330ef3e5537d6d5629c8fc8",
+    "format_s/prefill240.cu": "eb737855cfe847c3309dc78e338434204a77221e26ad523a5eb4a3e9e04e20bd",
+    "format_s/prefill498.cu": "f2a9661206547187122ca97cfcad7293eda58ee5ec3eed36ad264f0a03fd42ab",
+    "format_s/prefill501.cu": "d6741872688e0e22b7dc577d7605780ec4c7740c4cccef2be277bcc226300092",
+    "format_s/prefill_fast.cu": "9cfcc5b12e77d1386451ef6a0d623b7de9df3d539e6660d1d3bebb418c3e42d8",
+    "format_s/qkv_high.cu": "e23c57907bbe009d3b7b89f7885b9a05ceb7efe6d7d5dbd442db345aafba00eb",
+    "kernel/attn524.cu": "4666deffc373559f09eab55f9499ea2c92ca07c5dc1bfae632305a8927ec49af",
+    "kernel/attn525.cu": "9f30154afa23beb048a7d3d229ac95fa43f83491418028d0747696b4087e04ae",
+    "kernel/attn525.py": "c4a1a687ffdac51c985e879a6f4793fd4032b112a2de66e332a6be8dc3f34631",
+    "kernel/audit.cuh": "b01b4fca7c4ff939856de46e4fd1ce7976ecdb6d625fd4bc23434a77b191ca45",
+    "kernel/digits504.py": "c44d74528047651df2ee401cf3073be763355fecb26289bd8714177ca665f247",
+    "kernel/fast508.cu": "9c68f25b41cd4241dfe309be8f445297a810b57ad8a759c672075f215d17f8fa",
+    "kernel/fast508.py": "1a8e22eb64d93033e79192602edb9e383356ff5383168281e4f7c6c1bd8aa0a4",
+    "kernel/fp4504.cu": "54026c1d71144177cbcd6319311eabc40e50fddbfdffb0bf4be20bbb7e705215",
+    "kernel/fp4504.py": "8ecd78969cffd8fd7e5142ff8f41d2149b780570d2f06d4b62c5166d445c35e8",
+    "kernel/guard527.py": "e5dd6b704aa1c9b8a58b4c88cd0c86492d7abb7f6ac7bc8a6913762bc1857bfa",
+    "kernel/protocol508.py": "7e46ce3cbc3f0dea8f0952f74b029e16f7c0998fd528be7a84d166dad0740135",
+    "kernel/select201.py": "aebad18ac99d4170e301402553b84adf6e4ca0659ad4c9cc9afca800d7d8d6ba",
+    "kernel/track517.py": "06fb1d23f988ca9402f66174cac211ad4b50f42bc133ec178ffc649380fd53c1",
+    "kernel/transpose524.cuh": "881cdb0e8e8a9813932050e9c6eccf4b33610ba83d85377763f73727cf710179",
+    "law_a.py": "7b7bc58e58bfa57e4b007826a502653278b46ef24621175ab3b48e9b4d8617dd",
+    "mass-a.u32le": "25852ac7cc83ba57701d1bc7d46c9197d14aa4af240a34d7313819c023908a28",
+    "selector.cu": "e988c0a5f025e0bb0f30fdab971d880e9b6a9a05da3d627b1bb295fec0fe1f28",
+    "service.py": "b3f1e1c44a387a9b309862a823ca152b5988114c7c11c9438711e2ba993bfeef",
+    "setup_model.py": "eb4b5b3ecea12b937335ef5f1a880564fa576e5bfc2d984ee470dd829bfb8fb4",
+    "stream302.py": "4eca75a6e9394a95e90b887de590f7ade74a15434c094d803d92749aa4bd4830",
+    "stream_http.py": "629156d4f98eb45f742a197272f340a9428a0e75025546ccf7c18a76c55e53c1"
+  },
+  "linear": "v3",
+  "pins_sha256": "ed5011306a529a53bfb3d4781befd68c2bcd5248a112a7236b49ab089d7faa61",
+  "registry_sha": "2f5a40b47b667ec4a3c9a8136b36da0837d0e6aecebc7ab86a062be279e3d39c",
+  "role": "candidate",
+  "sources525_sha": "5e14396d081041d0e398b84ce065371dffac9446277661492e2186b687d8999c",
+  "span_min_width": 64,
+  "variant527": "prior"
+}

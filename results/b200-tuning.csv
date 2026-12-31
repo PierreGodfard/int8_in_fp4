@@ -1,0 +1,4 @@
+configuration,scheduled_tokens,max_seqs,memory_fraction,saved,sha256,verified_restarts
+standard,32768,1024,0.8,92,c76eee977a4ecfd40e15418ea2f6d40ce8e62ff84b7051e57b6b2d5d7c1dc036,9
+compact,32768,64,0.8,92,c20c88087239b7cf03797831fb7192e0317fd5d76134bd8a245be48bef62633b,7
+wide,65536,64,0.75,96,04bbe1b4c14c014a175f8acbc5735fa74289f75f9ad3bce8f9159fa01e19d384,5

@@ -1,0 +1,15 @@
+{
+  "loss_upper95_vs_fp8": {
+    "integer": -0.007185057320933924,
+    "early_K5V4": 0.0006293713914606082,
+    "early_K6V4": -0.005390202968025419
+  },
+  "kl_upper95_vs_fp8": -0.007258813143969241,
+  "correct_only_fp8": 528,
+  "correct_only_integer": 485,
+  "mcnemar_one_sided": 0.09346972616711206,
+  "model_manifest_sha256": "2d54cffb707d13960b41391b4e720f222d525ec98be8236839765f03ae0f8145",
+  "panel_sha256": "d172d462e48a27c57923f02203ec9711f9ee2dde87ee9f4996387a5bb01f7f0d",
+  "prose_ids_sha256": "35b00b81351a43de629d13e52453a8075dab0558e0223a9d17aea2d3f03c3ae4",
+  "mmlu_source_sha256": "74a41822ce7d3def56e1682f958469c04642a5336a5ce912fa375fdb90fb25d7"
+}

@@ -1,0 +1,1470 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1.02in,top=0.95in,bottom=0.94in,headheight=14pt,headsep=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{newtxtext,newtxmath}
+\usepackage[scaled=.9]{inconsolata}
+\usepackage{microtype}
+\usepackage{graphicx,booktabs,array,multirow,xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{titlesec,fancyhdr,caption,enumitem}
+\usepackage{hyperref}
+\definecolor{ink}{HTML}{172D42}
+\definecolor{teal}{HTML}{006E66}
+\definecolor{amber}{HTML}{AD461D}
+\definecolor{slate}{HTML}{415770}
+\definecolor{mist}{HTML}{E9EFF4}
+\definecolor{aqua}{HTML}{E1F1EE}
+\definecolor{paired}{HTML}{E9E2F6}
+\definecolor{sand}{HTML}{FBECDD}
+\hypersetup{colorlinks=true,urlcolor=teal,citecolor=teal,linkcolor=teal,
+ pdftitle={Serving round-once INT8 models with FP4 tensor cores},pdfauthor={},
+ pdfsubject={Exact matrix products and full-model serving on Blackwell Ultra}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{slate}Round-once INT8 inference on FP4 tensor cores}
+\fancyhead[R]{\small\sffamily\color{slate}Research report\quad 31 December 2026}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{.3pt}
+\titleformat{\section}{\Large\bfseries\color{ink}}{\thesection}{.7em}{}
+\titleformat{\subsection}{\large\bfseries\color{ink}}{\thesubsection}{.6em}{}
+\titlespacing*{\section}{0pt}{12pt plus 2pt minus 1pt}{6pt}
+\titlespacing*{\subsection}{0pt}{8pt plus 1pt minus 1pt}{3pt}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{3.1pt plus .3pt}
+\setlength{\abovedisplayskip}{6pt plus 1pt}
+\setlength{\belowdisplayskip}{6pt plus 1pt}
+\captionsetup{hypcap=false,font=small,labelfont={bf,color=ink},skip=5pt}
+\pdfstringdefDisableCommands{\def\enspace{ }}
+\setlist{itemsep=2pt,topsep=3pt,leftmargin=*}
+\setcounter{tocdepth}{1}
+\raggedbottom
+\linespread{1.065}\selectfont
+\makeatletter\let\rowsinput\@@input\makeatother
+\newcommand{\op}[1]{\operatorname{#1}}
+\newcommand{\cl}[1]{\op{clip}_{#1}}
+\newcommand{\R}{\mathcal R}
+\newcommand{\D}{\mathcal D}
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\hdr}[1]{{\sffamily\bfseries\small\color{ink}#1}}
+\newcommand{\datum}[2]{#1\kern.38em{\color{teal}\footnotesize$#2\times$}}
+\newcommand{\secondsOnly}[1]{#1\kern.38em\phantom{\footnotesize$1.00\times$}}
+\newcommand{\missing}{\textcolor{slate}{---}}
+\newcommand{\key}[1]{\par\noindent\textbf{#1}\enspace}
+\newcommand{\ruleline}{\par\noindent\textcolor{mist}{\rule{\linewidth}{1pt}}\par}
+\tikzset{flow/.style={draw=slate,line width=.65pt,-{Stealth[length=4.4pt]}},
+  tile/.style={align=center,rounded corners=2pt,inner sep=4pt,font=\sffamily\small,text=ink},
+  lab/.style={font=\sffamily\footnotesize,text=slate}}
+\definecolor{coeff}{HTML}{606366}
+\newcommand{\coef}[1]{\textcolor{coeff}{\boldsymbol{#1}}}
+\begin{document}
+\thispagestyle{plain}
+\begin{center}
+{\fontsize{23}{26}\selectfont\bfseries\color{ink} Serving round-once INT8 models\\[2pt] with FP4 tensor cores\par}
+\vspace{5pt}
+{\sffamily\small Blackwell Ultra \enspace$\cdot$\enspace Llama 3.1 8B \enspace$\cdot$\enspace 31 December 2026}
+\end{center}
+\vspace{-6pt}
+\begin{abstract}
+Rounding once per dot product lets a zero-knowledge prover reuse the
+server's exact matrix products. In each projection we multiply INT8
+weights and activations, accumulate each dot product exactly in INT32,
+then rescale and round once. We quantized
+Llama 3.1 8B without retraining, using six-bit keys and four-bit values.
+Zero-shot MMLU accuracy fell from 68.44\% for BF16 to 67.57\% for the
+integer model. Perplexity on a sample of PG-19 books rose from 11.30 to 11.36.
+\par
+Peak INT8 throughput fell $24\times$ from NVIDIA B200 to B300. To serve
+the same integer model on B300, we emulated its matrix products on FP4
+tensor cores. During long-context decoding, we used the GPU's conventional
+integer arithmetic units for the two attention products. Every tested
+reply matched native INT8 bit for bit. On one B300, eight 15,872-token
+prompts with 512 greedy outputs each took \textbf{10.07~s} with FP4
+emulation, 32.54~s with native INT8 and 4.98~s with tuned FP8 vLLM.
+Across six serving cases, FP4 emulation took \textbf{1.42--2.14 times}
+as long as vLLM. Prefill alone took 2.76--3.08 times as long for 16,384
+tokens. We time serving only (Table~\ref{tab:restart}, p.~\pageref{tab:restart}).
+\end{abstract}
+
+\section{Why faster proofs favor rounding once}\label{sec:motivation}
+How can a provider prove that its committed model produced a reply while
+keeping the weights secret? The key is to reuse the matrix products that
+dominate the cost of serving a dense transformer.
+
+\key{One multiplication serves both purposes.}
+Suppose the server retains $A$, $B$ and their exact product $C=AB$ before
+rounding. Over a finite field, a verifier can check a random combination of
+all entries of $C$ by weighting the rows with $u$ and the columns with $v$.
+\[
+              u^\top C v = (u^\top A)(Bv).
+\]
+The right side combines rows of $A$ and columns of $B$ before a single
+dot product. Thaler uses multilinear interpolation weights and one sum-check
+\cite[Thm.~3, Sec.~8.2.2]{thaler}. For $n\times n$ matrices, conventional
+multiplication takes $\Theta(n^3)$ operations. \textbf{The prover need not
+repeat it.} The protocol adds $O(n^2)$ field operations. In practice, field
+arithmetic, commitments, hiding and other checks can still make a full
+proof slower than inference.
+
+\key{Where rounding matters.}
+Take $X=(1,2,1)$ and $W=(5,3,5)$. Their dot product is $16$. Suppose we
+divide by eight and round to the nearest integer, denoted by $\lfloor\,\cdot\,\rceil$.
+\[
+ \begin{alignedat}{3}
+ &\text{Round once}&\qquad
+ \left\lfloor\frac{X^\top W}{8}\right\rceil
+   &=\left\lfloor\frac{1\cdot5+2\cdot3+1\cdot5}{8}\right\rceil&&=2,\\[3pt]
+ &\text{Round each term}&\qquad
+ \sum_i\left\lfloor\frac{X_iW_i}{8}\right\rceil
+   &=\left\lfloor\frac58\right\rceil+\left\lfloor\frac68\right\rceil+
+     \left\lfloor\frac58\right\rceil&&=3 .
+ \end{alignedat}
+\]
+Rounding each term breaks linearity. Rounding once leaves the exact product
+and $n^2$ separate roundings to prove. Exact sums also make the result
+independent of addition order. FlashProve v2's fast variant uses 10-bit integer
+weights \cite[Sec.~2, Protocol variants]{flash2}. We use INT8 in place of FP8
+(Section~\ref{sec:integer}).
+
+\clearpage
+\section{From floating-point weights to an integer model}\label{sec:integer}
+Our proof strategy needs \emph{small integer matrices}. Arithmetic in a
+prime field wraps modulo a prime $p$. If the magnitude of every integer dot
+product is below $p/2$, its residue determines the signed answer uniquely.
+Larger sums can force a larger field or several pieces per entry. Within this
+constraint we optimized the quantization for fidelity to the original BF16
+model and speed on GPUs with fast INT8 matrix instructions.
+
+\subsection{Why eight floating-point bits can take more than eight integer bits}
+A floating-point number has two integer ingredients, a signed significand
+(also called a mantissa) and an exponent. For finite FP8 values we can write
+$x_i=m_i\,2^{e_i}$ and $w_i=n_i\,2^{f_i}$, absorbing the binary point into
+the exponent. An exact dot product is then
+\[
+        x^\top w=\sum_i m_i n_i\,2^{e_i+f_i}.
+\]
+The exponents change from term to term. Multiplying just the two small
+significands misses the factor inside the sum. We can align every term to
+a common power of two, but the larger numbers then need many bits.
+
+For example, E4M3 devotes four bits to the exponent and three to the
+fraction. Its smallest positive value is $2^{-9}$ and its largest is $448$
+\cite[Table~1]{fp8}. On a single exact grid covering this format,
+\[
+     448=229{,}376\cdot 2^{-9}.
+\]
+The integer coefficient already needs \textbf{19 signed bits}. A 4096-term
+dot product on that grid can reach $4096\cdot229{,}376^2$, requiring 49
+signed bits. This is the price of covering the whole FP8 range exactly with
+one fixed unit. We can use smaller integers if we allow some error up front.
+
+\subsection{One weight scale per output row}
+We quantize the pretrained BF16 model directly. The input vector $x$ has
+step $\alpha$. Each weight row $w_o$ has its own step $\beta_o$. We round
+each entry to the nearest multiple of its step and clip the resulting
+integer codes $X_i,W_{oi}$ to $[-127,127]$ for an ordinary INT8 projection.
+\[
+  x_i\simeq\alpha X_i,\quad w_{oi}\simeq\beta_o W_{oi}
+  \qquad\Longrightarrow\qquad
+  x^\top w_o\simeq
+  \underbrace{\alpha\beta_o}_{\text{one scale per dot}}
+  \underbrace{\sum_i X_iW_{oi}}_{\text{exact integer sum }d_o} .
+\]
+Only the index $i$ varies inside a dot product. The scale can therefore
+change from one row to the next and still come outside the sum.
+For the vectors in Section~\ref{sec:motivation}, take $\alpha=1/4$ and $\beta_o=1/8$.
+\[
+    (1/4,2/4,1/4)\cdot(5/8,3/8,5/8)
+      =\frac{1\cdot5+2\cdot3+1\cdot5}{4\cdot8}
+      =\frac{16}{32}=\frac12 .
+\]
+The integer dot product is still $16$. Even the worst 4096-term sum
+has magnitude at most $4096\cdot127^2=66{,}064{,}384$, well within INT32.
+
+\key{Why let the rows differ?}
+With one scale for the whole matrix, a single large weight can force a
+coarse step on every row. A row of small weights might then use only a
+few INT8 codes. A finer step for that row preserves more detail at the
+same cost in integer products. Within a row we still trade precision for
+clipping. We calibrate the steps without retraining and measure fidelity
+in Section~\ref{sec:frozen}.
+
+\clearpage
+\subsection{How a layer converts the integer product to output units}\label{sec:units}
+An output code $y_o$ represents the value $\gamma y_o$. To get the code,
+divide $\alpha\beta_o d_o$ by the output step $\gamma$ and round once.
+We choose the weight steps so the conversion has a simple integer form
+(using the base units of Appendix~\ref{app:recurrence}).
+\[
+     \frac{\alpha\beta_o}{\gamma}=\frac{m}{2^{s_o}},
+     \qquad
+     y_o=\left\lfloor\frac{m\,d_o}{2^{s_o}}\right\rceil .
+\]
+All rows share one integer multiplier $m$. Each row has its own shift
+$s_o$, so the scales can differ by powers of two. In our example,
+$\gamma=1/4$ gives $(1/4)(1/8)/(1/4)=1/8$. With $m=1$ and $s_o=3$ we get
+$y_o=16/8=2$, as in Section~\ref{sec:motivation}. A row with twice the weight
+step uses shift $2$. We round ties toward $+\infty$ and clip if needed.
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[tile,fill=mist,minimum width=15mm] (r) at (6,0){$r$};
+\node[tile,fill=aqua] (n) at (27,0){Norm};
+\node[tile,fill=aqua] (a) at (55,0){Attention\\and output};
+\node[circle,draw=slate,inner sep=1.8pt] (m) at (78,0){$+$};
+\node[tile,fill=sand] (n2) at (96,0){Norm};
+\node[tile,fill=sand] (g) at (119,0){Gated\\MLP};
+\node[circle,draw=slate,inner sep=1.8pt] (o) at (139,0){$+$};
+\foreach \u/\v in {r/n,n/a,a/m,m/n2,n2/g,g/o}{\draw[flow](\u)--(\v);}
+\draw[flow](r.north) -- (6,11) -| (m.north);
+\draw[flow](m.south) -- (78,-11) -| (o.south);
+\draw[flow](o)--(153,0)node[right,lab]{$r'$};
+\node[lab,fill=white,inner sep=1pt] at (40,11){16-bit residual};
+\node[lab,fill=white,inner sep=1pt] at (108,-11){16-bit residual};
+\end{tikzpicture}
+\captionof{figure}{One of 32 layers. Each block reads a normalized residual and adds
+its result back on the same $2^{-10}$ grid. Only the two circled joins change that residual.}
+\end{center}
+The same rule applies to the query, key, value and output projections in attention.
+In the MLP, two projections expand the 4096 coordinates to 14,336 before gating
+and a third maps back to 4096. After final normalization, the vocabulary projection
+gives integer logits for greedy selection or seeded sampling
+(Appendices~\ref{app:recurrence} and~\ref{app:layers}).
+
+\subsection{What happens when someone serves this model on a B300?}
+From B200 to Blackwell Ultra (B300), peak dense INT8 throughput fell $24\times$ while FP4 rose by half.
+\par{\centering
+\begin{tikzpicture}[x=1.03mm,y=.78mm]
+\foreach \y/\kind/\a/\b in {30/INT8/36/1.5,20/FP16/18/18,10/FP8/36/36,0/FP4/72/108}{
+ \node[anchor=east,font=\small\sffamily] at (0,\y+1.8){\kind};
+ \fill[slate!64] (3,\y+2) rectangle ++(\a,3.1);
+ \fill[teal] (3,\y-2) rectangle ++(\b,3.1);
+ \node[lab,anchor=west,font=\sffamily\scriptsize] at (3+\a,\y+3.5){\a};
+ \node[lab,anchor=west,font=\sffamily\scriptsize,text=teal] at (3+\b,\y-.5){\b};}
+\fill[slate!64] (80,30) rectangle ++(5,3);
+\node[lab,anchor=west] at (86,31.5){HGX B200};
+\fill[teal] (80,23) rectangle ++(5,3);
+\node[lab,anchor=west] at (86,24.5){HGX B300};
+\end{tikzpicture}
+\captionof{figure}{\label{fig:rates}Dense peak rates in $10^{15}$ operations/s for eight-GPU HGX systems.
+Integer operations for INT8, floating-point operations otherwise. Derived from NVIDIA's
+B200/B300 specifications \cite[notes~1--2]{hgx}. Each run uses one GPU.}
+\par}
+\key{How fast is the same integer model on each GPU?}
+We report mean seconds per batch of eight requests.
+Each multiplier uses tuned FP8 vLLM on the same GPU and task as $1\times$ (Appendix~\ref{app:b200}).
+\par{\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+&\multicolumn{2}{c}{\hdr{B200}}&\multicolumn{3}{c}{\hdr{B300}}\\
+\cmidrule(r){2-3}\cmidrule(l){4-6}
+Task & vLLM & Native INT8 & vLLM & Native INT8 & Exact FP4\\
+\midrule
+\rowsinput generated/b200-overview.tex
+\bottomrule
+\end{tabular*}\par}
+\noindent On B300, FP4 emulation delivered a \textbf{$3.18$\kern.1em\textendash\kern.1em$4.15\times$ speedup} over native INT8 with bit-identical replies.
+See~\hyperref[sec:results]{Section~\ref*{sec:results}} for the full B300 results, including batches of 32 and separate prefill timings.
+
+\key{Why pursue FP4 over FP16?}
+FP16 represents INT8 exactly. FP4 needs several products but offers
+$6\times$ the peak throughput on HGX B300. NVIDIA lists $8.44\times$ on HGX Rubin
+(dense NVFP4 training versus FP16) \cite[Rubin, note~2]{hgx}. We have no Rubin measurements.
+
+\clearpage
+\section{Attention with eight-bit queries, six-bit keys and four-bit values}\label{sec:widths}
+\subsection{Keep a common scale across the cache}
+In $QK^\top$ the dot products run over 128 coordinates. In the weighted
+sum of values they run over \emph{positions}, potentially thousands of them.
+With an attention weight $p_j$, a value code $v_j$ and a different step
+$\beta_j$ at each position, we would need to sum $p_j\beta_j v_j$. We
+fix one value step $\beta$ per head so we can pull it outside the sum.
+We also fix query and key steps to make scores comparable.
+
+\key{Scores.}
+For one query, form $s_j=q^\top k_j$ for each visible position $j$.
+All ordinary keys in the head have the same step. The score integers
+therefore have a common unit, so we can take the maximum and compute the
+gaps $\max_i s_i-s_j$ directly. A fixed conversion and a lookup table turn
+each gap into an 11-bit approximation $p_j$ to a scaled exponential.
+The largest score gets 2047. This leaves room for small weights that would
+round to zero on a coarser grid.
+
+\key{Values.}
+We keep those weights unnormalized. Since each value coordinate has
+the same step across positions, one integer sum suffices for its numerator.
+Writing $Z=\sum_j p_j$, the idea is
+\[
+     \sum_j\frac{p_j}{Z}\,\beta v_j
+       = \frac{\beta}{Z}\,\underbrace{\sum_j p_j v_j}_{\text{exact integer dot product}} .
+\]
+We evaluate the right side using one prescribed fixed-point reciprocal per
+row. This avoids rounding each probability before multiplication. Even
+16,384 ordinary terms of magnitude $2047\cdot7$ fit in signed INT32
+with a sum of 234,766,336.
+Position zero uses wider words and a separate alignment shift in both
+products. Appendix~\ref{app:layers} gives the full equations.
+
+\subsection{Why spend two more bits on a key than on a value?}
+A query is used immediately. Keys and values are read again at every
+decode step. We kept queries at eight bits and tested how far we could
+shrink the cache while preserving fidelity. A key error can redistribute
+weight across the entire row. A value error enters linearly with its own
+weight. In an exploratory simulation, reducing keys alone to four bits
+added about 0.019 nats per token to prose loss. Reducing values alone to
+four bits added only 0.002. This led us to test wider keys.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab,anchor=west] at (1,27){Key / value bits};
+\node[lab,anchor=west] at (37,27){Storage per ordinary token across all layers};
+\foreach \y/\k/\v/\kb/\vb/\total in {19/8/8/32/32/64,10/6/4/24/16/40,1/5/4/20/16/36}{
+  \node[font=\sffamily\small] at (15,\y){$\k\,/\,\v$};
+  \fill[teal] (38,\y-3.6) rectangle ++(1.54*\kb,7.2);
+  \fill[slate] (38+1.54*\kb,\y-3.6) rectangle ++(1.54*\vb,7.2);
+  \node[font=\small\sffamily,text=white] at (38+.77*\kb,\y){Keys \kb};
+  \node[font=\small\sffamily,text=white] at (38+1.54*\kb+.77*\vb,\y){Values \vb};
+  \node[anchor=west,font=\sffamily\small] at (38+1.54*\total,\y){\total\ KiB};}
+\end{tikzpicture}
+\captionof{figure}{Each bit costs 4 KiB per token ($32$ layers, $8$ key/value heads
+and $128$ coordinates). Six-bit keys and four-bit values cut the payload by
+37.5\% relative to two bytes per key--value coordinate.}
+\end{center}
+The ordinary codes are $[-127,127]$ for queries, $[-31,31]$ for keys and
+$[-7,7]$ for values. A shared rotation spreads out large query and key
+coordinates while preserving their dot product before quantization.
+The narrower cache saves reads. Its effect on speed also depends on
+unpacking costs.
+
+\clearpage
+\subsection{Should we have accepted five-bit keys?}\label{sec:quality}
+Five bits would save another 10\% of the cache. To decide whether the saving
+was worth it, we compared two integer models with the same four-bit values
+and an earlier calibration. Our reference for fidelity was the original
+BF16 model. The threshold to beat was a conventional FP8 quantization.
+
+On PG-19 books \cite[test split]{pg}, we measured log loss, the average negative log
+probability assigned to the true next token. On zero-shot MMLU \cite[Sec.~3]{mmlu},
+we measured how well each model reproduced the BF16 probabilities of
+answers A through D using $\mathrm{KL}(\mathrm{BF16}\,\|\,\mathrm{model})$.
+We also counted how often the most likely answer was correct.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{5.2pt}
+\renewcommand{\arraystretch}{1.21}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & & PG-19 & \multicolumn{2}{c}{MMLU} & \multicolumn{2}{c}{Upper bound vs.\ FP8}\\
+\cmidrule(lr){3-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Keys & KiB/token & Log loss & KL & Accuracy & $\Delta$ loss & $\Delta$ KL\\
+\midrule
+\rowsinput generated/keywidth.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{Two candidate widths under the earlier calibration. The last two
+columns give one-sided 95\% upper bounds on the difference (candidate minus FP8),
+resampling the same books or questions for both models. Lower is better.}
+\end{center}
+\key{We would keep six bits.}
+Both candidates beat FP8 on average loss and KL. Our rule also required
+the upper bound on each difference to be at most zero. Only six bits cleared
+both thresholds. Five bits came close. It got 9,503 questions right against
+9,522 for six bits, a difference of just 19 out of 14,042 (paired $p=0.53$).
+Accuracy alone would give little reason to prefer either width. We did
+not repeat the five-bit experiment with the final calibration.
+
+\subsection{How close is the model we served to BF16?}\label{sec:frozen}
+We fitted the scales on separate calibration data without retraining.
+Table~\ref{tab:frozen} evaluates the model we served. Exponentiating
+the mean log loss gives the perplexity reported in the abstract.
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.21}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & PG-19 & \multicolumn{3}{c}{MMLU, zero-shot}\\
+\cmidrule(lr){2-2}\cmidrule(lr){3-5}
+Model & Log loss & KL from BF16 & Correct & Accuracy\\
+\midrule
+\rowsinput generated/quality.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{\label{tab:frozen}Both tables use 61,380 predictions for loss
+(nats per token), 14,027 complete questions for KL (nats per question) and
+all 14,042 questions for accuracy. Appendix~\ref{app:quality} details the samples.}
+\end{center}
+The frozen model added \textbf{0.00579} nats per token to BF16 loss,
+compared with 0.01574 for FP8. It tracked the BF16 answer probabilities
+more closely, yet scored \textbf{0.87 points below BF16} and 0.31 below FP8
+on accuracy. A small shift can reverse two nearly tied answers. These short
+tests tell us little about long contexts or free-form replies.
+
+\key{What we froze.}
+Retraining could improve log loss, and choosing integer widths and scales
+specifically for FP4 could save work. We tried neither here. From now on
+the weights, scales, lookup tables and rounding rules are fixed. Our target
+is to serve this INT8 model on B300 without changing a single prescribed bit.
+
+\clearpage
+\section{One INT8 dot product from nine FP4 dot products}\label{sec:linear}
+One row of the MLP gate sums 4096 INT8 products. Start with
+one input $x$ and one weight $w$. We will recover $xw$ by long multiplication.
+
+\key{The digits.}
+E2M1 has a sign bit, two exponent bits and one fraction bit \cite[Table~1]{nvfp}. Its possible magnitudes are $0,\tfrac12,1,\tfrac32,2,3,4,6$. Doubling
+these numbers and allowing either sign gives our integer digits
+\[
+     \D=\{0,\ \pm1,\ \pm2,\ \pm3,\ \pm4,\ \pm6,\ \pm8,\ \pm12\}.
+\]
+To supply a digit $d$ we store $d/2$ and use a scale of two.
+
+\key{The representation.}
+Following Hayashi et al.\ \cite[Sec.~VI-A, p.~7]{awe}, give the three digits place values
+$1,7,28$. Denote the operation that combines them by $L$.
+\begin{equation}\label{eq:digits}
+  L(a,b,c)=a+7b+28c,\qquad x=L(a,b,c),\qquad w=L(a',b',c').
+\end{equation}
+Why seven? The digits $-3$ through $3$ already cover every remainder
+modulo seven. The remaining part is a multiple of seven, encoded as
+$7(b+4c)$. A search over digit triples covers every INT8 value from $-128$
+to $127$. For example, $45=3+7(2)+28(1)$ and $-53=-4+7(-3)+28(-1)$.
+Only the digits have to fit in FP4. Figure~\ref{fig:long} shows how to multiply $x$ and $w$.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab] at (30,41){1.\ Multiply the digits};
+\node[lab] at (111,41){2.\ Combine each row with $L$};
+\foreach \i/\d in {0/a',1/b',2/c'}{
+  \node[text=slate] at (15+17*\i,33){$\d$};}
+\foreach \i/\d/\letter in {0/a/u,1/b/v,2/c/z}{
+  \node[text=slate] at (0,23-10*\i){$\d$};
+  \foreach \j/\e in {0/a',1/b',2/c'}{
+    \fill[mist,rounded corners=1.5pt] (7+17*\j,18.5-10*\i) rectangle ++(16,9);
+    \node at (15+17*\j,23-10*\i){$\d\e$};}
+  \draw[flow](60,23-10*\i)--(70,23-10*\i);
+  \foreach \x/\term in {76/{\textcolor{teal}{\letter}},82/{=},89/{\d a'},96/{+},
+                      104/{7\d b'},113/{+},123/{28\d c'},134/{=},143/{\d w}}{
+    \node[anchor=base,inner sep=0pt] at (\x,21.9-10*\i){$\term$};}}
+\draw[flow] (109,-2.5)--(109,-8);
+\node[lab,anchor=west] at (1,-14){3.\ Combine the three results};
+\fill[aqua,rounded corners=2pt] (65,-20) rectangle (154,-8.8);
+\node at (109,-14){$\textcolor{teal}{u}+7\textcolor{teal}{v}+28\textcolor{teal}{z}
+       =(a+7b+28c)w=xw$};
+\end{tikzpicture}
+\captionof{figure}{\label{fig:long}Each cell is a digit product. Apply the place
+values $1,7,28$ across each row to get $aw,bw,cw$, then down the three
+results to get $xw$.}
+\end{center}
+
+\key{The vector version.}
+Now let $x$ and $w$ be vectors of length $K$. Write each coordinate as
+$x_i=L(a_i,b_i,c_i)$ and $w_i=L(a'_i,b'_i,c'_i)$. Stack the digit vectors
+as rows of two $3\times K$ matrices. Let $\lambda=(1,7,28)^\top$.
+\[
+  X_d=[a\ b\ c]^\top,\quad W_d=[a'\ b'\ c']^\top,
+  \qquad x=X_d^\top\lambda,\quad w=W_d^\top\lambda .
+\]
+One FP4 matrix multiplication sums all nine cells over $i$. We then
+apply $\lambda$ on both sides in integer arithmetic.
+\[
+  \boxed{x^\top w=\lambda^\top (X_d W_d^\top)\lambda}
+  \quad=\quad \lambda^\top
+  \underbrace{\begin{pmatrix}
+    a^\top a'&a^\top b'&a^\top c'\\
+    b^\top a'&b^\top b'&b^\top c'\\
+    c^\top a'&c^\top b'&c^\top c'
+  \end{pmatrix}}_{\text{nine FP4 dot products}} \lambda .
+\]
+For $x=(45,37)$ and $w=(-53,53)$, use $37=L(2,1,1)$ and $53=L(4,3,1)$.
+The first cell is $3(-4)+2(4)=-4$. Applying $L$ across each row gives
+$(-53,-53,0)$. Applying it once more gives $\mathbf{-424}=45(-53)+37(53)$.
+
+\clearpage
+\section{From nine digit products to six}\label{sec:six}
+\subsection{Recover a pair of cross terms with one new dot product}
+Write $ab'$ for $a^\top b'$ and likewise for the other digit vectors.
+In the nine-product formula, $ab'$ carries the multiplier $1\cdot7$
+and $ba'$ carries $7\cdot1$. Both are seven. We need only their
+\emph{sum}. The same is true of the two other pairs across the diagonal.
+
+\key{Start with the orange pair.}
+Compute the three diagonal products $aa',bb',cc'$ once. To recover
+$ab'+ba'$, take one more dot product and expand it.
+\[
+       \underbrace{(a-2b)(a'-2b')}_{\text{one new dot product}}
+       =\underbrace{aa'+4bb'}_{\text{already known}}-2(ab'+ba').
+\]
+Moving terms to the other side and dividing by two gives both cross
+terms together. Figure~\ref{fig:pairs} applies the same idea to every pair.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab] at (27,57){Nine weighted products};
+\node[lab] at (111,57){Three diagonal products and three new products};
+\foreach \i/\j/\v/\col in {
+  0/0/{\coef{1}aa'}/mist,1/0/{\coef{7}ab'}/sand,2/0/{\coef{28}ac'}/aqua,
+  0/1/{\coef{7}ba'}/sand,1/1/{\coef{49}bb'}/mist,2/1/{\coef{196}bc'}/paired,
+  0/2/{\coef{28}ca'}/aqua,1/2/{\coef{196}cb'}/paired,2/2/{\coef{784}cc'}/mist}{
+  \fill[\col,rounded corners=1.6pt] (18.6*\i,35-17.5*\j) rectangle ++(17.7,16.3);
+  \node[font=\small] at (8.85+18.6*\i,43.15-17.5*\j){$\v$};}
+\node[text=ink,font=\Large] at (60.5,25.65){$=$};
+\foreach \i/\v in {0/{\coef{1}aa'},1/{\coef{49}bb'},2/{\coef{784}cc'}}{
+  \fill[mist,rounded corners=1.6pt] (66+31.2*\i,40) rectangle ++(30.2,11.3);
+  \node at (81.1+31.2*\i,45.65){$\v$};}
+\foreach \y/\col/\v in {
+  26.7/sand/{\coef{7}(ab'+ba')=\coef{\dfrac72}\big[aa'+\coef{4}bb'-(a-\coef{2}b)(a'-\coef{2}b')\big]},
+  13.35/aqua/{\coef{28}(ac'+ca')=\coef{14}\big[aa'+\coef{4}cc'-(a-\coef{2}c)(a'-\coef{2}c')\big]},
+  0/paired/{\coef{196}(bc'+cb')=\coef{196}\big[bb'+cc'-(b-c)(b'-c')\big]}}{
+  \fill[\col,rounded corners=1.6pt] (66,\y) rectangle ++(92.6,12.2);
+  \node[font=\small] at (112.3,\y+6.1){$\v$};}
+\end{tikzpicture}
+\captionof{figure}{\label{fig:pairs}\textbf{Sum all the cells on either side to get
+$x^\top w$.} Coefficients are in \textcolor{coeff}{\textbf{bold gray}}. On the left, each color
+off the diagonal appears twice. On the right, one box gives that pair's full
+contribution. Each equality shows two ways to compute the same number.
+Only the product of differences is new in each row.}
+\end{center}
+
+\key{Why those particular differences?}
+A difference of legal digits need not fit in FP4. For instance $8-3=5$
+falls in a gap in $\D$. To run the six-product algorithm, we choose the
+triple for each INT8 value so that \emph{all six} entries belong to $\D$.
+\[
+  \underbrace{a,\ b,\ c}_{\text{originals}}
+  \qquad\quad
+  \underbrace{a-2b,\ a-2c,\ b-c}_{\text{differences}} .
+\]
+Why the factors of two? Requiring $a-b$, $a-c$ and $b-c$ to fit would
+leave eight INT8 values without an encoding, including 75. With the differences
+above \cite[Sec.~VI-A, p.~7]{awe}, $75=L(-2,3,2)$ gives $(-8,-6,1)$, all legal.
+Enumerating the triples now covers all 256 values. We store the choices
+in a lookup table. For $45=L(3,2,1)$ the extra digits are $(-1,1,1)$.
+
+\key{What six buys us.}
+At B300 dense peak rates, six FP4 products take the arithmetic time of
+one FP16 or two FP8 products. The nine-product method has fewer digit
+arrays to move, three per operand instead of six. The service uses both
+methods. Appendix~\ref{app:kernels} shows which matrix shapes favor each.
+
+\clearpage
+\subsection{How NVFP4 turns six short dot products into two long ones}
+We want the GPU to return just \textbf{two numbers per output}, $D$ and $E$.
+NVFP4 lets us change the scale partway through a dot product. We can
+therefore put three digit vectors end to end and weight each part separately.
+The three diagonal terms form one length-$3K$ dot product $D$. The three
+differences form another, $E$. The GPU still multiplies $6K$ pairs of digits.
+
+To find the weights, add the boxes on the right of Figure~\ref{fig:pairs}.
+For example, $aa'$ occurs with coefficients $1$, $7/2$ and $14$, which sum
+to $37/2$. Collecting all six coefficients gives \cite[Sec.~VI-A, p.~7]{awe}
+\begin{align}
+ D &= aa'+14\,bb'+56\,cc',\nonumber\\
+ E &= (a-2b)(a'-2b')+4(a-2c)(a'-2c')+56(b-c)(b'-c'),\nonumber\\
+ \langle x,w\rangle&=\boxed{(37D-7E)/2}.\label{eq:six}
+\end{align}
+The numerator is always even. Return to $x=(45,37)$ and $w=(-53,53)$
+from Section~\ref{sec:linear}. The three diagonal dot products are $(-4,-3,0)$
+and the three difference dot products are $(-2,-2,-2)$. Hence $D=-46$,
+$E=-122$ and $(37D-7E)/2=\mathbf{-424}$, as before.
+
+\subsection{Where the weights go}
+Both NVFP4 and MXFP4 store E2M1 digits. NVFP4 shares an E4M3 scale
+across 16 entries. MXFP4 shares a power-of-two scale across 32
+\cite[Table~1]{nvfp}. We use NVFP4 with global multiplier one because
+its block scales can represent 14 and 28 exactly.
+
+Write $[\,\cdot\mid\cdot\mid\cdot\,]$ for concatenation. Set
+$d=a-2b$, $e=a-2c$, $f=b-c$ and use primes for the corresponding
+weight digits. After block scaling, the GPU computes
+\[
+ \begin{aligned}
+ D&=\big\langle [a\mid 2b\mid 4c],\ [a'\mid 7b'\mid 14c']\big\rangle
+    =aa'+14bb'+56cc',\\
+ E&=\big\langle [d\mid 2e\mid 4f],\ [d'\mid 2e'\mid 14f']\big\rangle
+    =dd'+4ee'+56ff'.
+ \end{aligned}
+\]
+For instance, the middle blocks of $D$ store $b/2$ and $b'/2$. Scales 4
+and 14 turn these into $2b$ and $7b'$. Their contribution is $14bb'$.
+\begin{center}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+&\multicolumn{3}{c}{Direct group $D$}&\multicolumn{3}{c}{Difference group $E$}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Digit plane& $a$&$b$&$c$&$a-2b$&$a-2c$&$b-c$\\
+\midrule
+Input scale $s_x$&2&4&8&2&4&8\\
+Weight scale $s_w$&2&14&28&2&4&28\\
+\textbf{Product weight} $s_xs_w/4$&1&14&56&1&4&56\\
+\bottomrule
+\end{tabular}
+\captionof{table}{The hardware multiplies the scales. Both digits are stored
+at half their value, hence the division by four. The model's own output
+scale is applied only after reconstructing the INT8 dot product.}
+\end{center}
+\subsection{Can a sum lose a bit?}
+Binary32 represents every integer through $2^{24}$. The final answer can
+exceed this range. Keeping $D$ and $E$ separate bounds every partial sum
+by 13,963,264 and 15,998,976 respectively, even at $K=14{,}336$. We finish
+in integer arithmetic. This argument assumes exact device products and
+partial sums. An FP32 output alone cannot guarantee them. See
+Appendix~\ref{app:bounds} for the proof.
+
+\clearpage
+\section{Using FP4 for the two attention products}\label{sec:fpattn}
+\begingroup
+\setlength{\parskip}{2pt}
+\setlength{\abovedisplayskip}{4pt}
+\setlength{\belowdisplayskip}{4pt}
+\setlength{\abovedisplayshortskip}{2pt}
+\setlength{\belowdisplayshortskip}{3pt}
+{\centering
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[tile,fill=aqua,minimum width=50mm,minimum height=13mm] (q) at (25,0)
+  {$QK^\top$\\[2pt]$\mathrm{INT8}\times\mathrm{INT6}\to\mathrm{INT32}$};
+\node[tile,fill=mist,minimum width=34mm,minimum height=13mm] (p) at (80,0)
+  {Causal maximum\\and lookup};
+\node[tile,fill=sand,minimum width=50mm,minimum height=13mm] (v) at (135,0)
+  {$PV$\\[2pt]$\mathrm{UINT11}\times\mathrm{INT4}\to\mathrm{INT32}$};
+\draw[flow](q)--(p) node[midway,above,lab]{$S$};
+\draw[flow](p)--(v) node[midway,above,lab]{$P$};
+\end{tikzpicture}
+\captionof{figure}{In long prefill the scores $S$ determine integer weights $P$.
+We normalize after $PV$. The widths apply to ordinary positions. Position zero
+uses wider arithmetic (Appendix~\ref{app:precision}).}\par}
+\subsection{One score from a query and a key}
+Start with one query or key coordinate $z$. Its low digit $d$ is the unique
+integer in $[-4,3]$ for which $z=d+8z'$ with $z'$ an integer. Repeat with
+$z'$ and keep the last quotient as the top digit. For example, $45=-3+8(6)$ and $6=-2+8(1)$
+give $45=-3+8(-2)+64(1)$. We need three digits per query coordinate
+and two per key coordinate.
+
+Group digits by place into vectors $A_i$ for the query $q$ and $B_j$ for
+the key $k$. Here only the first two of 128 coordinates are nonzero.
+\[
+ \begin{aligned}
+ q=(45,37)&=A_0+8A_1+64A_2 &&=(-3,-3)+8(-2,-3)+64(1,1),\\
+ k=(13,-5)&=B_0+8B_1       &&=(-3,3)+8(2,-1).
+ \end{aligned}
+\]
+Compute each $A_i^\top B_j$, then multiply by the place values $8^i8^j$ and sum in row order.
+\[
+\begin{array}{r|cc}
+  & B_0=(-3,3) & B_1=(2,-1)\\ \hline
+ A_0=(-3,-3)&(-3)(-3)+(-3)(3)=0&(-3)(2)+(-3)(-1)=-3\\
+ A_1=(-2,-3)&(-2)(-3)+(-3)(3)=-3&(-2)(2)+(-3)(-1)=-1\\
+ A_2=(1,1)&1(-3)+1(3)=0&1(2)+1(-1)=1
+\end{array}
+\]
+\[
+ \begin{aligned}
+ q^\top k&=\textstyle\sum_{i=0}^2\sum_{j=0}^1 8^{i+j} A_i^\top B_j\\
+ &=1(0)+8(-3)+8(-3)+64(-1)+64(0)+512(1)=\mathbf{400}=45(13)+37(-5).
+ \end{aligned}
+\]
+The GPU does this in \textbf{one dot product of length $6\cdot128=768$}.
+For digits stored at half their value, scales $2,16,128$ supply $1,8,64$.
+Read each column as one pair of blocks in $\widetilde q^\top\widetilde k=q^\top k$.
+\[
+ \begin{array}{@{}r@{\;=\;[\;}*{5}{c@{\;\;\mid\;\;}}c@{\;]}}
+ \widetilde q & A_0 & A_0 & 8A_1 & 8A_1 & 64A_2 & 64A_2\\
+ \widetilde k & B_0 & 8B_1 & B_0 & 8B_1 & B_0 & 8B_1
+ \end{array}
+\]
+
+\subsection{One output coordinate from the weights and values}
+Let $p$ be the vector of 11-bit weights at ordinary positions and $v$ one
+column of values. Split each weight into four signed base-eight digits.
+Group them in pairs $p_l=d_0+8d_1$ and $p_h=d_2+8d_3$, so $p=p_l+64p_h$.
+For $p=(2047,1877)$ the two pairs are
+\[
+\begin{aligned}
+ 2047&=\underbrace{(-1+8\cdot0)}_{-1}+64\underbrace{(0+8\cdot4)}_{32},&
+ 1877&=\underbrace{(-3+8\cdot3)}_{21}+64\underbrace{(-3+8\cdot4)}_{29}.
+\end{aligned}
+\]
+For instance, the high pair $32$ uses FP4 digits $0$ and $4$, with place
+values $1$ and $8$. Split each value as $v=u+r$, taking the closest digit
+toward zero for $u$. Thus $(7,-5)=(6,-4)+(1,-1)$. With $p_l=(-1,21)$
+and $p_h=(32,29)$ we get
+\[
+ p^\top v =
+   \underbrace{p_l^\top u+p_l^\top r}_{-90-22}+
+   64\underbrace{(p_h^\top u+p_h^\top r)}_{76+3}=\mathbf{4944}.
+\]
+For example, $p_l^\top u=(-1)(6)+21(-4)=-90$. We accumulate the four
+sums in FP32 (Appendix~\ref{app:bounds}) and combine them in integers.
+Long decode uses packed integers (Appendix~\ref{app:half}).
+\par\endgroup
+
+\clearpage
+\section{What does exact inference cost on a B300?}\label{sec:results}
+Serving eight long prompts took \textbf{10.07~s} with FP4, down from 32.54~s with
+native INT8. Both returned the same integer model's replies. Tuned FP8 vLLM took
+4.98~s. The remaining gap depends on how much time the model spends reading the
+prompt and how much it spends writing the reply.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{4.2pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Tokens each}&&\multicolumn{3}{c}{Batch seconds and time relative to vLLM}\\
+\cmidrule(lr){2-3}\cmidrule(l){5-7}
+Task & Input & Output & Batch & FP8 vLLM & Native INT8 & Exact FP4\\
+\midrule
+\multicolumn{7}{@{}l}{\hdr{Serving over HTTP \enspace\textnormal{through the last byte of the reply}}}\\[2pt]
+\rowsinput generated/http-matched.tex
+\midrule
+\multicolumn{7}{@{}l}{\hdr{Prefill alone \enspace\textnormal{on a warm worker with an empty prompt cache}}}\\[2pt]
+\rowsinput generated/cold-matched.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{\label{tab:restart}Means on one B300. Lower is faster.
+Each row uses its own fastest confirmed vLLM setting as $1\times$.
+Startup, tuning and warm-up are excluded.
+The long prompt uses greedy selection. The other replies use sampling.
+For the same follow-up, INT8 and FP4 reused 15,000 tokens and vLLM credited
+14,992. The final rows stop before vocabulary projection and generate no tokens.}
+\end{center}
+
+\subsection{Which part of the request matters?}
+Prefill reads the prompt and produces the first token of an HTTP reply.
+Decode generates the rest. At batch eight, prefill accounts for two thirds
+of the long-prompt time. After a prefix has been cached, only 900 new
+input tokens remain and decode dominates.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=6.1mm]
+\newcommand{\phasebar}[8]{%
+\node[lab,anchor=west,text=ink] at (0,#3){#1};
+\node[lab,anchor=east,text=ink] at (23,#3){#2};
+\fill[amber] (27,{#3-.28}) rectangle (102,{#3+.28});
+\fill[slate] (27,{#3-.28}) rectangle ({27+.75*(#4+#5)},{#3+.28});
+\fill[teal] (27,{#3-.28}) rectangle ({27+.75*#4},{#3+.28});
+\node[lab,anchor=east,text=ink] at (119,#3){#6\%};
+\node[lab,anchor=east,text=ink] at (138,#3){#7\%};
+\node[lab,anchor=east,text=ink] at (155,#3){#8\%};}
+\node[lab,anchor=west] at (0,1){Task};
+\node[lab,anchor=east] at (23,1){Batch};
+\node[lab,anchor=west] at (27,1){Share of FP4 request time};
+\foreach \x/\c/\l in {119/teal/Prefill,138/slate/Decode,155/amber/Other}{
+\node[lab,anchor=east,text=\c] at (\x,1){\bfseries\l};}
+\input{generated/matched-bars.tex}
+\end{tikzpicture}
+\captionof{figure}{The HTTP rows above, in the same order. Each bar covers the
+full request. Other includes everything outside the two device intervals.
+Appendices~\ref{app:setup}--\ref{app:timing} give the clocks, selection protocol,
+times and separate GPU profiles.}
+\end{center}
+
+The profiles point to different optimization targets. At batch eight, attention
+including its projections took \textbf{70.8\%} of traced long-prompt prefill.
+The MLP took \textbf{50.8\%} of traced long-generation decode.
+
+\key{Open question.} \textbf{How much faster could we serve a round-once integer
+model if we chose its widths and scales for FP4 tensor cores from the start,
+at comparable fidelity to BF16?}
+
+\clearpage
+\appendix
+\section{What one measurement includes}\label{app:setup}
+A batch is a group of sequences submitted together. It says how much work
+the client requests. The engine can split that work into smaller pieces.
+For example, a batch of eight 16,384-token prompts contains 131,072 input
+tokens. A vLLM worker with a budget of 32,768 tokens handles two prompts
+at a time, in four steps. We measure all four.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab,anchor=west,text=ink] at (0,34){\bfseries Serving \enspace P2, P3, P4};
+\node[lab,anchor=west,text=ink] at (0,11){\bfseries Standalone prefill \enspace C16384};
+\foreach \x/\w/\boxtext/\shadeid in {0/27/Request/mist,28/48/{Prompt + token 1}/aqua,77/47/{Remaining tokens}/paired,125/29/Response/mist}{
+ \node[tile,fill=\shadeid,minimum width=\w mm,minimum height=8mm] at ({\x+\w/2},26) {\boxtext};}
+\foreach \x/\w/\boxtext/\shadeid in {0/27/Transfer/mist,28/96/{Prompt forward pass + cache writes}/aqua,125/29/{Final states}/mist}{
+ \node[tile,fill=\shadeid,minimum width=\w mm,minimum height=8mm] at ({\x+\w/2},3) {\boxtext};}
+\draw[|-|,slate] (0,19)--(154,19) node[midway,fill=white,lab]{Local HTTP wall time};
+\draw[|-|,slate] (0,-4)--(154,-4) node[midway,fill=white,lab]{Synchronized worker wall time};
+\end{tikzpicture}
+\captionof{figure}{Two timing boundaries, drawn to show order. Both exclude model
+loading, kernel tuning, compilation, prompt construction and warm-up.}
+\end{center}
+
+\key{Serving.} One nonstreaming POST to \texttt{/v1/completions} carries
+the entire batch of token IDs. The clock starts after JSON encoding and
+stops at the last response byte. It includes local connection and transfer,
+queuing, generation and text conversion. We parse and verify the response
+afterward. This measures the elapsed time for a fixed batch. Production
+latencies with an arrival stream or streaming responses can differ.
+
+\key{Workloads.} P2 generates 512 tokens greedily after 15,872 input tokens.
+P3 samples 4,000 tokens after 1,000 inputs. P4 samples 250 after 15,900.
+For P4 we first populate the cache outside the clock and then send the full
+prompt. The exact engines reused 15,000 tokens per sequence. vLLM credited
+14,992 at its block boundary. We checked cache hits and the absence of
+preemptions. P2 and P3 disable prefix reuse.
+
+\key{Sampling.} We ignore end-of-sequence tokens to fix the work per request.
+Greedy uses temperature zero. Sampling uses temperature one with no truncation
+(\texttt{top\_p=1}, \texttt{top\_k=-1}, \texttt{min\_p=0} in vLLM).
+vLLM receives one seed per batch. The two integer services receive the same
+per-sequence seeds and must agree. FP8 has different weights, arithmetic and
+sampling, so its replies may differ.
+
+\key{Cold prefill.} Cold refers to the absence of reusable prompt state.
+C16384 starts with prepared host inputs on a warm worker, includes input
+movement, all layers and gathering the final states, and ends after device
+synchronization. We bypass the vocabulary head and forbid sampling. The
+integer path starts with pinned host tensors and the vLLM path with prepared
+scheduler records. The latter calls the V1 model runner directly. The HTTP
+server uses the V2 model runner. Both paths charge for their own worker
+overheads. C16384 measures neither HTTP latency nor time to first token.
+
+\clearpage
+\section{How we chose the FP8 reference}\label{app:baseline}
+For Table~\ref{tab:restart} we ran each service on one NVIDIA B300 SXM6 AC with driver
+595.112.07 and PyTorch 2.13.0+cu130 in \texttt{vllm/vllm-openai:v0.32.0}.
+Stock vLLM used the NVIDIA \texttt{Llama-3.1-8B-Instruct-FP8} checkpoint
+\cite[Post Training Quantization]{model} at revision
+\texttt{42d9515ebd69eea3a87351d079c671c3c5ff0a31}.
+It uses ModelOpt FP8 weights, FP8 E4M3 KV storage, BF16 queries and
+FlashInfer attention.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.18}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Setting & Token budget & Sequence and graph cap & GPU fraction & Tactics\\
+\midrule
+Standard & 32,768 & 1,024 & 0.95 & 92\\
+Compact & 32,768 & 64 & 0.85 & 92\\
+Wide & 65,536 & 64 & 0.85 & 96\\
+\bottomrule
+\end{tabular}
+\captionof{table}{Three scheduler settings. The last column counts saved FlashInfer
+kernel choices. All allow 16,384 tokens per sequence.}
+\end{center}
+
+\key{One tuning launch per setting.}
+FlashInfer tries alternative kernels at startup and saves its choices
+\cite[Config Caching]{tuning}.
+Start with an empty directory per setting. For Standard, use the command
+below, stop after initialization, then restart with the same directory.
+Only P4 changes the prefix flag to \verb|--enable-prefix-caching|.
+{\small
+\begin{verbatim}
+export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR="$RUN/tuning-standard"
+vllm serve "$FP8_MODEL" \
+  --served-model-name m --host 127.0.0.1 --port 8302 \
+  --performance-mode throughput --no-enable-prefix-caching \
+  --gpu-memory-utilization 0.95 --max-num-seqs 1024 \
+  --max-num-batched-tokens 32768 --kv-cache-dtype fp8_e4m3 \
+  --quantization modelopt --attention-backend FLASHINFER \
+  --attention-config '{"disable_flashinfer_q_quantization": true}' \
+  --max-model-len 16384 \
+  --compilation-config \
+  '{"cudagraph_mode": "FULL_DECODE_ONLY", "max_cudagraph_capture_size": 1024}'
+\end{verbatim}}
+Every measured vLLM launch loaded the saved choices for its setting. We checked
+file hashes, counts and logs for uncovered FP8 matrix operations. The worker
+test loaded identical copies under vLLM's own cache keys. See
+\texttt{bench/matched/} and \texttt{REPRODUCE.md} for the launchers.
+
+\key{How a setting advances.} For each task and batch size, we screened
+the three vLLM settings and two FP4 implementations. The fastest FP4 and
+two fastest vLLM means advanced. We used new draws for confirmation and
+repeated them in reverse service order. The reference is the lower of the
+two pooled vLLM confirmation means. This choice favors a strong baseline
+on the measured data. A wider search could find faster settings.
+
+\clearpage
+\section{Repeatability and phase times}\label{app:panel}
+Each process serves one warm-up and three timed batches per load. Each
+finalist runs in two fresh processes. The second process repeats the three
+timed batches, giving six measurements. We reverse service and load order for the second pass. Native INT8
+provides a separate three-call confirmation mean. We divide unrounded means
+within each row. No startup or warm-up time enters a ratio.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.11}
+\setlength{\tabcolsep}{5.5pt}
+\begin{tabular}{@{}lrlrlrrr@{}}
+\toprule
+&&\multicolumn{2}{c}{Selected vLLM}&\multicolumn{2}{c}{Other finalist}&\multicolumn{2}{c}{FP4 / selected vLLM}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+Task & Batch & Setting & s & Setting & s & Order 1 & Order 2\\
+\midrule
+\rowsinput generated/orders.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{vLLM means in seconds per batch. For each order we recompute the
+FP4 ratio using that order's mean for the same selected setting. Cold uses
+the standalone clock. In seven of eight rows the vLLM finalists differ by
+less than 1\%. Their ranking flips across orders in four rows.}
+\end{center}
+
+\key{Inputs.}
+We draw token windows from the same development pool of PG-19 books
+\cite[test split]{pg}. The HTTP draw keys change between screening and
+confirmation, but some text overlaps. Cold windows are disjoint across
+stages. Every service receives the same prompts within a case. These
+repeated timings describe this device and sample.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lrlrrrrr@{}}
+\toprule
+&&&\multicolumn{2}{c}{Device time (s)}&\multicolumn{2}{c}{Remainder (ms)}&\\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Task&Batch&Engine&Prefill&Decode&In handler&Outside&HTTP s and ratio\\
+\midrule
+\rowsinput generated/matched-phases.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{Means from the HTTP calls in Table~\ref{tab:restart}.
+CUDA events separate prefill through token one from the remaining decode
+steps. The remainder inside the handler includes work such as transfers
+and receipts. Outside includes the local connection and response transfer.
+Both differences can include clock error. We have no matching vLLM phase times.}
+\end{center}
+
+\clearpage
+\section{Where does time go inside the model?}\label{app:timing}
+We traced the selected FP4 service at batch eight. For the long prompt
+we traced prefill through token one. For long generation we traced the
+remaining 3,999 decode steps. The attention core computes scores, weights
+and weighted values. The projections form queries, keys, values and the
+attention output.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=9mm]
+\newcommand{\componentbar}[6]{%
+\node[lab,text=ink,anchor=west] at (0,#2){\bfseries #1};
+\fill[mist] (19,{#2-.36}) rectangle (155,{#2+.36});
+\fill[teal] (19,{#2-.36}) rectangle ({19+1.36*#3},{#2+.36});
+\fill[slate] ({19+1.36*#3},{#2-.36}) rectangle ({19+1.36*(#3+#4)},{#2+.36});
+\fill[amber] ({19+1.36*(#3+#4)},{#2-.36}) rectangle ({19+1.36*(#3+#4+#5)},{#2+.36});
+\node[font=\sffamily\footnotesize,text=white] at ({19+.68*#3},#2){\pgfmathprintnumber[fixed,precision=1]{#3}\%};
+\node[font=\sffamily\footnotesize,text=white] at ({19+1.36*#3+.68*#4},#2){\pgfmathprintnumber[fixed,precision=1]{#4}\%};
+\node[font=\sffamily\footnotesize,text=white] at ({19+1.36*(#3+#4)+.68*#5},#2){\pgfmathprintnumber[fixed,precision=1]{#5}\%};}
+\foreach \x/\col/\title in {19/teal/Attention core,60/slate/Attention projections,112/amber/MLP,136/mist/Rest}{
+ \fill[\col] (\x,.73) rectangle ++(4,.4);
+ \node[lab,text=ink,anchor=west] at (\x+5,.93){\title};}
+\input{generated/components.tex}
+\end{tikzpicture}
+\captionof{figure}{Two separate FP4 traces. Attention including its projections
+accounts for 70.8\% of prefill and 43.7\% of decode. Gray covers all remaining time.}
+\end{center}
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{7pt}
+\renewcommand{\arraystretch}{1.16}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ &\multicolumn{2}{c}{P2 prefill} &\multicolumn{2}{c}{P3 decode}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+\textbf{By model component} & s & Share & s & Share\\
+\midrule
+\rowsinput generated/profile-component.tex
+\midrule
+\textbf{By kernel function} & s & Share & s & Share\\
+\midrule
+\rowsinput generated/profile-operation.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{Two ways to divide the same GPU interval. A matrix multiplication
+inside the MLP appears in each breakdown. Fused kernels include adjacent
+operations. Library matrix time alone excludes the packed integer products
+in decode. We charge simultaneous activities to overlap once and keep gaps.}
+\end{center}
+
+\key{How tracing changes the clock.}
+After warm-up, we ran one development batch with CUDA events and repeated it
+under CUPTI. Prefill rose from 6.6173 to 6.7544~s ($+2.07\%$) and decode
+from 18.9383 to 19.3947~s ($+2.41\%$). We verified the outputs and populated
+cache, checked the expected kernel sequence and found no dropped activities.
+These profiles explain the mix of work in two separate replays. They do
+not supply the HTTP times or measure vLLM's internal costs.
+
+\clearpage
+\section{Why six products sometimes lose to nine}\label{app:kernels}
+For an activation matrix with $M$ rows and a weight matrix with $N$ output
+channels, let $K$ be the reduction dimension. For the gate/up example
+$(K,N)=(4096,28672)$. A plane is a matrix holding one digit of every entry.
+The two algorithms differ in how the planes share memory and reduction work.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab,anchor=west] at (0,42){\textbf{Nine products}\quad Stack the input and weight planes};
+\foreach \i in {0,1,2}{
+ \fill[teal!35] (5,31-6*\i) rectangle ++(19,5);
+ \fill[teal!35] (38+9*\i,19) rectangle ++(8,17);
+ \foreach \j in {0,1,2}{\fill[teal!20] (79+9*\i,31-6*\j) rectangle ++(8,5);}}
+\node at (31,27){$\times$};\node at (71,27){$=$};
+\draw[flow](109,27)--(121,27);\node[lab,anchor=west] at (122,27){$\lambda^\top G\lambda$};
+\node[lab,anchor=west] at (0,10){\textbf{Six products}\quad Concatenate each triple along $K$ and reduce};
+\foreach \j/\col/\name in {0/teal/D,1/amber/E}{
+ \foreach \i in {0,1,2}{
+ \fill[\col!35] (5+8*\i,-6*\j-1) rectangle ++(7.2,4);
+ \fill[\col!35] (43+7*\i,-6*\j-1) rectangle ++(6.2,4);}
+ \node at (36,1-6*\j){$\cdot$};\node at (71,1-6*\j){$=$};
+ \fill[\col!20] (79,-6*\j-1) rectangle ++(26,4);
+ \node[font=\footnotesize] at (92,1-6*\j){$\name$};}
+\draw[flow](109,-2)--(121,-2);\node[lab,anchor=west] at (122,-2){$(37D-7E)/2$};
+\end{tikzpicture}
+\captionof{figure}{Two layouts for the same projection. Top, a single larger matrix
+product materializes the grid $G$ of nine digit dot products per output. Bottom, two longer reductions return the
+two weighted sums. The schematic omits alignment padding.}
+\end{center}
+
+\key{Memory and padding.} Nine products reuse three planes per operand, hence
+12 weight bits per logical entry read by that route, excluding block scales.
+Six products use six planes, hence 24 bits. The service retains the packed
+six-plane allocation and can read its direct half. These payload counts exclude
+caching and other traffic.
+
+The released implementation rounds the physical activation-row count up to a
+multiple of 32. At $M=8$, stacking $3M=24$ rows rounds to 32 and costs
+$12MNK$ submitted scalar products. Two $3K$ reductions with eight rows
+each rounded to 32 cost $24MNK$. As $M$ grows the padding penalty shrinks.
+Alignment is an implementation choice. A separate guard pads the attention
+key width to 64 because a documented cuBLASLt issue affected some B300 NVFP4
+calls whose vendor $M$ was misaligned \cite[CUB-9577]{cublas}.
+
+\key{How the choice was made.} Each $(M,K,N)$ is calibrated with synthetic
+INT8 inputs. For $M\leq96$ both routes compete. Above 96 the search admits
+only six. After two warm-ups, five rotating-order graph measurements select
+the smallest median, followed by independent inputs and signed limit checks.
+On our B300 the search chose nine for 46 of the 186 registered shapes
+and six for 140. These are distinct shapes, each counted once regardless of
+how frequently it runs. The data establish no unrestricted crossover point.
+See \texttt{results/matched-shapes.csv} for every decision.
+
+\clearpage
+\section{Attention, implementation checks and limits}\label{app:precision}
+\subsection{A complete attention example}
+For a two-lane illustration let $q=(45,37)$, $k_1=(13,-5)$ and $k_2=(9,-1)$.
+Take a zero first-slot score. The score vector is $(0,400,368)$. Choose a synthetic
+gain giving a rounded gap divided by four. The indices $(100,0,8)$ yield masses
+$(693,2047,1877)$, with $Z=4617$ and $R=465125$. Taking $v_0=16$ and the
+ordinary values from Section~\ref{sec:fpattn}, Eq.~\eqref{eq:pv} gives
+\[
+ A=693(16)+16(4944)=90192,\qquad
+ y=\R_{23}(90192\cdot465125)=5001 .
+\]
+For a unit output multiplier and shift eight, the stored value is $\R_8(5001)=20$.
+The example uses synthetic gains so the result is reproducible without any weights.
+The first-slot score stays integer. An odd wide score above $2^{24}$ need not survive
+a round trip through binary32.
+
+\key{Wide inputs.} At absolute position zero an INT16 projection input is split
+as $x=x_0+128x_1+128^2x_2$ with $0\le x_0,x_1<128$ and signed $x_2$.
+Compute three INT8 products and combine in INT64 before Eq.~\eqref{eq:projection}.
+For ordinary projections, the worst absolute sum in one nine-product cell is
+$12^2\cdot14336=2{,}064{,}384$. The weighted six-product numerator is bounded by
+628,633,600. Both final reconstruction algorithms fit signed INT32 on the
+declared domain.
+
+\key{Sampling.} For gap $g=\max_j z_j-z_i<73728$, take the published integer
+table entry $\lfloor2^{24}\exp(-g/4096)+1/2\rfloor$. Larger gaps, including
+73728, receive zero. Interpret the first eight bytes of SHAKE256 as little-endian
+$U$. The input is the ASCII string \texttt{FormatS/239/sample/A1}, one zero
+byte, the seed and the next absolute token position, each integer in little-endian
+64-bit format. Table bytes and the selector in \texttt{law\_a.py} and
+\texttt{selector.cu} define this release's sampled behavior.
+
+\subsection{The scope of bit equality}
+The digit identities and range bounds are mathematical statements. They prove
+the reduction result provided the selected plan forms the scaled integer products
+and preserves the low bits of each integer subtotal. Binary32 addition of these
+integers suffices for any reduction tree. The vendor output type alone cannot
+prove this about all internal instructions \cite[Sec.~9.7.18.10.10.1]{ptx}.
+In confirmation, all 48 FP4 HTTP batches, including warm-ups, matched
+the corresponding native receipts and semantic clipping counts. HTTP
+responses do not expose every cached byte. In all 16 FP4 standalone batches
+we also matched hashes of the final normalized states and initialized KV
+contents for all 32 layers, plus clipping totals. These checks include
+repeated inputs. A separate earlier diagnostic compared 2,924 intermediate
+tensor hashes across 32 layers.
+
+The mapped FP4 kernel bodies in that diagnostic showed no explicit INT8,
+FP16 or BF16 tensor instructions. A native positive control did. Some vendor
+descriptors and control flow remained unresolved. This observation cannot certify
+the absence of those instructions on every executed path. Scalar and packed
+integer arithmetic remain integral to the FP4 service.
+
+\clearpage
+\section{How the kernels handle prefill and decode}\label{app:half}
+\subsection{Reusing keys and values during prefill}
+For an ordinary prompt of at most 513 tokens the service uses a short
+attention path. For longer prompts and cached continuations, it can use
+FP4 whenever at least 64 ordinary query positions are available. It groups
+the four query heads of each KV head in windows of 512 positions.
+
+Adjacent windows need many of the same keys and values. For a group of two
+to four eligible windows the kernel prepares the keys once. It converts the
+values once and writes each window's packed layout. Reusing only the first
+layout would give the wrong stride. When forming integer weights the kernel
+processes several positions per instruction and retains the wider initial score.
+
+\subsection{Why decode uses packed integer instructions}
+When each sequence contributes one query, there are few rows to fill a
+matrix tile. For a cache capacity above 1,024 ordinary positions the service
+computes the attention products on ordinary integer units. DP4A multiplies
+four pairs of INT8 values and adds the products into an integer accumulator.
+DP2A handles two 16-bit masses and two INT8 values. One group handles the four
+query heads that share a KV head. The projections still use FP4.
+
+\subsection{How fusion saves a round trip to memory}
+Section~\ref{sec:six} gives two exact partial results $D$ and $E$ per output.
+The following operation needs the integer $(37D-7E)/2$. It can reconstruct
+that value when it reads the partials. This avoids writing the entire INT32
+matrix to memory and reading it back immediately.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[lab,anchor=west] at (0,18){Separate};
+\node[lab,anchor=west] at (0,1){Fused};
+\foreach \y in {18,1}{
+\node[tile,fill=mist,minimum width=21mm,minimum height=10mm] at (32,\y){$D,\ E$};
+\draw[flow] (43,\y)--(49,\y);}
+\node[tile,fill=aqua,minimum width=33mm,minimum height=10mm] at (66,18){Reconstruct};
+\node[tile,fill=sand,minimum width=31mm,minimum height=10mm] at (104,18){Store INT32};
+\node[tile,fill=mist,minimum width=29mm,minimum height=10mm] at (140,18){Read and use};
+\draw[flow] (83,18)--(88,18);
+\draw[flow] (120,18)--(125,18);
+\node[tile,fill=aqua,minimum width=70mm,minimum height=10mm] at (84.5,1){Reconstruct and use in one kernel};
+\node[lab,align=center,text=teal] at (140,1){No intermediate\\INT32 matrix};
+\end{tikzpicture}
+\captionof{figure}{The two partials still travel through memory. Each is
+converted to an integer before applying the coefficients in
+Eq.~\eqref{eq:six}. Combining them in floating point could lose low bits.}
+\end{center}
+
+The same implementation won the screening stage in all eight cases.
+It fuses reconstruction into the MLP and eligible attention projections,
+and retains scores in registers while reducing the row maximum. The
+reproduction scripts refer to this source overlay as
+\texttt{pilot-537}. Table~\ref{tab:restart} uses its confirmation calls only.
+
+\key{What a prover would still need.} Section~\ref{sec:motivation} assumes
+access to the pre-rounding product $C$. A fused kernel can consume an entry
+without saving it. We have not timed the work to retain or recover those
+entries for a proof.
+
+\key{Interpreting the peak rates.} Figure~\ref{fig:rates} gives B300 a dense
+FP4 rate three times its FP8 rate. A six-product projection at equal utilization
+would take $6/3=2$ times as long as one FP8 projection. This estimate applies
+to the matrix arithmetic alone. Actual requests also pay for moving and
+packing data, reductions, attention and token selection.
+
+\clearpage
+\section{Rounding, scales and normalization}\label{app:recurrence}
+The following two appendices specify the integer model used for both native
+and FP4 execution. Model-specific gains, signs and tables are fixed before
+serving. The frozen manifest identifies those arrays.
+
+\key{Notation.} The embedding of each token is a signed 16-bit vector $r$ of width
+4096. Let $\cl{16}$ saturate to $[-32768,32767]$ and $\cl{A}$ to $[-127,127]$.
+The only rounding operator used below for binary shifts is
+\[
+ \R_k(x)=\begin{cases}
+ \lfloor (x+2^{k-1})/2^k\rfloor & k>0,\\
+ x\,2^{-k} & k\leq 0 .
+ \end{cases}
+\]
+Halfway cases go toward $+\infty$, including negative ties.
+At absolute position zero the model keeps extra precision, with $b=4$ and wide
+stores. Elsewhere $b=0$ and activations are usually INT8.
+
+\key{Normalization.} The learned norm weights have been folded into the matrices.
+For the residual at a single position, compute
+\[
+ \tau=\max\left(1,\left\lfloor\sqrt{\textstyle\sum_i r_i^2+42950}\right\rfloor\right),
+ \quad \rho=\left\lfloor 2^{27}/\tau\right\rfloor,\quad
+ a_i=\operatorname{sat}\bigl(\R_{16-b}(r_i\rho)\bigr).
+\]
+Here $\operatorname{sat}$ uses $\cl{16}$ at zero and $\cl{A}$ elsewhere.
+The integer reciprocal and square root are part of the definition.
+
+\key{Projection.} At site $j$ the INT8 weights $w_{jo}$, shared multiplier
+$m_j$ and row shifts $s_{jo}$ are fixed at enrollment. Input and output
+refinements $u,f$ replace $\alpha,\gamma$ in Section~\ref{sec:units} by
+$\alpha 2^{-u},\gamma 2^{-f}$. The conversion therefore uses shift $s_{jo}+u-f$.
+\begin{equation}\label{eq:projection}
+ P_j(a;u,f)_o=\R_{s_{jo}+u-f}\!\left(m_j\sum_{i=1}^K a_i w_{jo,i}\right).
+\end{equation}
+For INT8 inputs the inner sum fits signed INT32. Wider integer arithmetic
+precedes the shift where required.
+The same projection rule describes the query, key, value, attention output,
+MLP and vocabulary maps. Sections~\ref{sec:linear}--\ref{sec:fpattn} change
+how the sums are formed.
+
+\subsection{How a common unit is chosen}
+Before quantizing a matrix, we incorporate the physical input and output
+steps, any applicable change of basis, and learned normalization weights.
+For each output row the initial target step is the largest absolute weight
+divided by 127. To avoid an independent floating-point scale for each row,
+we choose a common dyadic base from the median of these target steps in
+the first output tile. For each row we try the first power-of-two multiple
+of the base covering its target, and one step finer. We retain the smaller
+squared reconstruction error after clipping. This permits different ranges
+across rows while preserving one common integer multiplier.
+
+For a head or activation store the offline fit can instead minimize squared
+error over a small grid of candidate steps on the calibration text. The final
+integer gains include a guarded simplification of the multiplier and shift.
+We use the recorded gains for every prompt. The fit and final conversion
+rules are in the historical serving specification supplied with the code.
+
+\key{Head scales.} Query head $h$ uses key/value head $\lfloor h/4\rfloor$.
+Each head's ordinary steps stay fixed across positions. The query and key
+steps are chosen so their product has the form of a layer base times
+$2^\ell$, with $\ell\in\{0,1,2,3\}$. The score-to-mass conversion on the
+next page uses just a shared layer constant and this head class.
+Different heads may have different value units. A final conversion aligns
+their outputs before the output projection.
+
+\clearpage
+\section{The integer layer and the sampler}\label{app:layers}
+\subsection{Causal attention on the integer grid}
+Each of 32 query heads uses 128 lanes. Four adjacent query heads share one key/value
+head. Apply $P_Q,P_K$ with $(u,f)=(b,0)$ to the first normalized input. Clamp to
+signed 24 bits. For each lane pair $(i,i+64)$ with words $(x,y)$, use the stored
+position-dependent Q15 cosine $c$ and sine $s$ to form
+$(\R_{15}(cx-sy),\R_{15}(sx+cy))$. For each head multiply by fixed lane signs and apply the unnormalized
+Sylvester Hadamard matrix $H_{128}$. For each transformed sum $z$ store
+$\operatorname{sat}_{Q,K}(\R_{s_h-b}(m_h z))$, using the corresponding
+head gain $(m_h,s_h)$ and width. Values come directly
+from $P_V(a;b,b)$. Append $K,V$ to the cache. Ordinary queries occupy
+$[-127,127]$, keys $[-31,31]$ and values $[-7,7]$. Position zero uses separate
+16-bit words for all three.
+
+For a query $q$ at $t$, a head-specific class $\ell$ and layer multiplier $C$,
+the attended positions are precisely $0\leq j\leq t$. Compute
+\[
+ s_j=\begin{cases}\R_{4+b}(q^\top k_0)&j=0,\\q^\top k_j&j>0,\end{cases}
+ \quad g_j=\min\{768,\R_{24}((\max_i s_i-s_j)C\,2^\ell)\},\quad p_j=T[g_j].
+\]
+The mass table fixes $T[g]=\lfloor2047\cdot 2^{-g/64}+\tfrac12\rfloor$ with
+$T[768]=0$. The maximum always receives mass 2047. This is a discrete version of
+softmax. For each output lane form
+\begin{equation}\label{eq:pv}
+ Z=\sum_jp_j,\quad R=\lfloor 2^{31}/Z\rfloor,\quad
+ A=p_0v_0+16\sum_{j>0} p_jv_j,\quad y=\R_{23}(AR).
+\end{equation}
+The factor 16 aligns ordinary values with the refined first slot. Apply the fixed
+group-specific output gain $\operatorname{sat}(\R_{s_{\rm mix}-b}(m_{\rm mix}y))$
+and concatenate the heads into $h$. The first residual join is
+$r_*=\cl{16}(r+P_O(h;b,2))$. Even a singleton uses the specified reciprocal.
+
+\subsection{Gated MLP and output selection}
+Normalize $r_*$ again. Project to two 14,336-lane vectors $g,u$, each
+clamped to signed 16 bits at step $2^{-8}$, with input refinement $b$ and
+output refinement zero. Form $F(g)u$ lane by lane. The SiLU table supplies $F$
+on $[-2048,2047]$ at step $2^{-10}$, with zero below and $4g$ above. Apply a signed unnormalized
+Hadamard transform $H$ independently in blocks of 2048. With the fixed product
+gain and down-input refinement $e$ (zero away from the first position), compute
+\[
+ d=\operatorname{sat}\big(\R_{s_d-e}(m_d H(F(g)\odot u))\big),\qquad
+ r'=\cl{16}(r_*+P_{\rm down}(d;e,2)).
+\]
+After layer 32, normalize once more and apply $P_{\rm head}(a;b,0)$, clamped
+to INT32, producing 128,256 logits $z_i$ at step $2^{-12}$.
+Greedy takes the lowest maximizing ID. Sampling gives ID $i$ an integer mass
+$w_i$ from a frozen table approximating $2^{24}\exp((z_i-\max z)/4096)$.
+For a reproducible 64-bit draw $U$, return the first ID whose inclusive mass
+exceeds $\lfloor U\sum_i w_i/2^{64}\rfloor$. Appendix~\ref{app:precision}
+specifies the table, draw and checks.
+
+\key{Autoregression.} Prefill processes the prompt and selects the first output.
+The next step reads that token and the saved cache to select the second. Continue
+until the requested length. A wrong low bit can therefore affect the state consumed
+by all later steps, even when the current token stays unchanged.
+
+\clearpage
+\section{Why the integer reconstruction is exact}\label{app:bounds}
+\subsection{Linear projections}
+The direct nine-product path computes the grid of dot products
+$G_{ij}=\langle X_i,W_j\rangle$, where $X_i$ and $W_j$ are vectors of digits
+in planes $i,j$. For $\lambda=(1,7,28)^\top$, bilinearity gives
+$\langle x,w\rangle=\lambda^\top G\lambda$. The scales of two on the two
+operands cancel the halves stored in FP4.
+
+For the six-product path define $U=aa'$, $V=bb'$ and $W=cc'$, with the
+notation of Section~\ref{sec:six}. Let $T_1,T_2,T_3$ denote the unweighted
+difference products in $E$, in order. The symmetric pairs in the grid are
+\[
+ ab'+ba'=\frac{U+4V-T_1}{2},\quad
+ ac'+ca'=\frac{U+4W-T_2}{2},\quad
+ bc'+cb'=V+W-T_3 .
+\]
+Multiply these by 7, 28 and 196 respectively and add $U+49V+784W$.
+Collecting the terms gives $2\langle x,w\rangle=37D-7E$ exactly.
+
+\key{Why split the sum?} Binary32 represents all integers through $2^{24}$.
+We choose the triple for each INT8 value to minimize the larger of its two weighted
+squared norms. For a digit triple these are $a^2+14b^2+56c^2$ and
+$(a-2b)^2+4(a-2c)^2+56(b-c)^2$. Enumerating all 65,536 INT8 pairs bounds the sums of absolute
+terms per coordinate by 974 for $D$ and 1116 for $E$. For $K\leq14{,}336$ the
+bounds are 13,963,264 and 15,998,976. Thus \emph{every} partial sum lies inside
+the consecutive-integer range. The final combination uses integer arithmetic.
+A final dot may exceed that range. The proof requires a device reduction that
+preserves these integer partials. An FP32 output type alone cannot ensure this.
+
+\subsection{Causal attention in long prefill}
+Let $A_i$ and $B_j$ denote the digit vectors of an ordinary query and key in
+centered base eight. Start with the coordinate $z$. At each step take
+$z'=\lfloor(z+4)/8\rfloor$, emit $d=z-8z'\in[-4,3]$ and replace $z$ by $z'$.
+The final quotient lies in $[-4,4]$ and supplies the last digit.
+The score is
+\[
+ q^\top k=\sum_{i=0}^{2}\sum_{j=0}^{1}8^{i+j}\langle A_i,B_j\rangle .
+\]
+Scales $2\cdot8^i$ and $2\cdot8^j$ supply these factors.
+Across INT8 queries and signed six-bit keys the largest absolute-term sum is
+5904 per coordinate. Hence a 128-lane score is bounded by 755,712.
+
+Write the four digits of a mass as $d_0,\ldots,d_3$ and take
+$p_l=d_0+8d_1$, $p_h=d_2+8d_3$. For all masses from 0 to 2047 and all
+signed four-bit values, the four sums in Section~\ref{sec:fpattn} have
+per-position absolute-term bounds $288,36,288,36$, respectively.
+Even at 16,384 positions the largest bound is 4,718,592. This is why separate
+accumulators suffice. The recombination uses integers and the first position
+uses wide arithmetic. Padding and future positions are excluded from all
+maxima and totals. The exhaustive checks are in \texttt{tests/arithmetic.py}.
+
+\clearpage
+\section{Fidelity to BF16 and the choice of cache widths}\label{app:quality}
+\key{Which model?} The quality evaluation used the same integer tensors
+and parameters as this release. We matched the SHA-256 of the model manifest
+to the recorded qualification run. Its value is given in
+\texttt{REPRODUCE.md}. The scores come from the earlier integer forward pass.
+An optimized INT8 engine later reproduced the per-token losses and four-way
+scores byte for byte. These measurements are independent of the later FP4
+implementation and sampling rule. The H100 controls used vLLM 0.32.0 with
+BF16 weights (revision \texttt{d10aef79}) and the NVIDIA FP8 checkpoint
+(\texttt{42d9515e}) with FlashInfer. A separate default FP8 control participated
+in determining score availability. The B300 tests measure speed and agreement with native INT8.
+
+\key{Design evidence.} In an exploratory simulation we quantized keys or values
+separately with a static step per head. Rotated 4-bit values added about
+0.002 nats/token to the reference loss. Rotated 4-bit keys added about 0.019.
+Several operations, including the residual and normalization, were still in
+floating point. These estimates motivated spending more bits on keys. The
+5- and 6-bit comparison in Section~\ref{sec:quality} instead used two integer
+forwards with an earlier calibration and the same 4-bit value width. The final
+fit used 176 independently selected sequences (158,685 tokens). We used the
+quality panels during model development. They are distinct from the final
+calibration text but cannot serve as a blind confirmation set.
+
+\key{Prose panel.} For each of the ten PG-19 test books indexed
+$5,15,\ldots,95$, tokenize the first 600,000 characters. Starting at offset 2000,
+take six 1023-token spans at stride $\lfloor(n-2000-1023)/5\rfloor$ for $n$
+available tokens. Prepend the beginning-of-text token. Average the negative
+natural log probability of each next token under its true prefix. All books
+contribute equally. The paired bootstrap resamples ten books with replacement
+4000 times (NumPy seed 7). The reported bound is the 95th percentile of the
+mean difference from FP8. All book means are in \texttt{quality-books.csv}.
+
+\key{Question panel.} We prompt with the subject, a question, choices A through
+D and an answer cue, with no demonstrations. We normalize just the four
+next-token scores for the space-prefixed answer letters. For BF16 distribution
+$p$ and candidate distribution $q$ we compute
+$\sum_{i=A}^D p_i\log(p_i/q_i)$. In 15 of 14,042 questions at least one
+answer letter was missing from a control's top 20. We use the 14,027
+complete rows for KL. Accuracy uses all 14,042, treating missing letters as
+below the reported scores. On the complete subset BF16, FP8 and the frozen
+integer model got 9,596, 9,517 and 9,474 right (68.41\%, 67.85\%, 67.54\%).
+For KL we resampled 14,042 questions jointly and omitted incomplete rows
+within each draw. The width comparison used 4000 draws (audit seed 253),
+the frozen model 2000 (seed 2461). With the earlier calibration, 393
+questions favored only five-bit keys and 412 only six-bit keys. The exact
+two-sided McNemar test on these disagreements gives $p=0.526$.
+
+\key{Interpreting the tests.} The one-sided 95\% upper bounds on integer
+minus FP8 loss and KL were $-0.007185$ and $-0.007259$, respectively.
+Of the complete questions, FP8 alone was correct on 528 and the integer
+model alone on 485. The exact one-sided McNemar test for a stock advantage
+gives $p=0.09347$. This passes the study's 5\% guard while leaving an accuracy
+loss plausible. These bounds compare with FP8. They establish neither
+equivalence to BF16 nor quality on the long prompts used for timing.
+
+\clearpage
+\section{How fast was the native INT8 service on B200?}\label{app:b200}
+We ran the same requests on one B200 to see how the original service
+performed on hardware with fast INT8 matrix multiplication. We tuned
+FP8 vLLM independently on each GPU.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.20}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllrrr@{}}
+\toprule
+&&vLLM&\multicolumn{3}{c}{Mean batch seconds and time relative to vLLM}\\
+\cmidrule(l){4-6}
+Task & GPU & setting & FP8 vLLM & Native INT8 & Exact FP4\\
+\midrule
+\rowsinput generated/b200-matched.tex
+\bottomrule
+\end{tabular}
+\captionof{table}{\label{tab:b200}Eight sequences per batch, timed through the
+last response byte. Each row uses its own GPU's fastest confirmed vLLM
+setting as $1\times$. Compare seconds across GPUs. The B300 rows repeat
+Table~\ref{tab:restart}. We tested FP4 emulation only on B300 in this comparison.}
+\end{center}
+
+\key{How to read the comparison.}
+The long prompt took 8.67~s with native INT8 on B200. On B300 it took
+32.54~s with native INT8 and 10.07~s with FP4 emulation. Across the three
+tasks, native INT8 took $1.43$--$1.64\times$ the local vLLM
+time on B200 and $4.73$--$6.53\times$ on B300. In seconds, B300 FP4
+took 16.1\% longer than B200 INT8 on long prompts, 2.2\% less on long
+generation and 9.5\% less on cached follow-ups.
+
+\key{What was already optimized?}
+The native service computes all query, key and value projections in one
+INT8 matrix multiplication with INT32 outputs. It also combines the two
+input projections of the MLP. Its prefill kernel keeps a block of scores
+on chip. During decode, four query heads share each key and value head.
+CUDA graph replay reduces CPU work per generated token. On cached
+follow-ups the service reads the resident prefix and processes only the
+new suffix.
+
+\key{What was held fixed?}
+Both runs used the same frozen integer model, FP8 checkpoint, prompt
+batches, output lengths and HTTP clock (Appendix~\ref{app:setup}).
+We verified the prompt hashes and matched the native integer reply
+receipts across GPUs. The two quantizations can generate different
+replies. We excluded startup, tuning, warm-up and prefix priming.
+
+\key{How was vLLM tuned?}
+We repeated the search in Appendix~\ref{app:baseline} with the same context,
+token and sequence limits. Earlier B200 runs had exhausted tuning memory.
+We therefore reserved more space for FlashInfer on B200, setting vLLM's
+memory fractions to 0.80 for Standard and Compact and 0.75 for Wide.
+We verified the saved choices on every timed restart. The two fastest
+settings per task ran in both orders on three new batches. We used the
+faster six-call mean. Native INT8 ran once on each of those batches.
+
+\key{How stable are the comparisons?}
+The B200 finalists differed by less than 0.6\% on every task. For the long
+prompt and long generation they traded places between launches. Treat the
+settings as close. For cached follow-ups, 176--239~ms of each native B200
+request fell inside the server but outside the two GPU intervals. We include
+that time. With one GPU of each type, we cannot isolate the effect of INT8
+throughput from other differences between machines.
+
+\clearpage
+\input{references.tex}
+\end{document}
